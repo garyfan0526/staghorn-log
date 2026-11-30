@@ -191,15 +191,24 @@ function render() {
 
 /* ① 總覽（雜誌風） */
 function renderHome(p) {
-  const la = latestAna(p.id, '整株'), lb = latestAna(p.id);
-  const a = la && la.a, any = lb && lb.a;
-  const bud = any && (any.items || []).find(i => i.k === '芽點');
+  const lb = latestAna(p.id), any = lb && lb.a;
+  const anas = photosOf(p.id).map(ph => ({ ph, a: anaOf(ph) })).filter(x => x.a);   // 新到舊
+  // 片數：取最近一次「數得出來」的整株照（AI 數不清填 -1，就往前找）
+  const cnt = k => { const x = anas.find(x => x.ph.kind === '整株' && x.a[k] >= 0); return x ? x.a[k] : null; };
+  // 芽點：取最近一次看得清楚的判斷（近照優先，因為整株照常看不清楚芽點）
+  const budOf = x => (x.a.items || []).find(i => i.k === '芽點');
+  const clear = x => { const b = budOf(x); return b && !['看不清楚', '補拍近照'].includes(b.tag); };
+  const budX = anas.find(clear);
+  const bud = budX ? budOf(budX) : null;
   const days = p.startDate ? dayDiff(p.startDate, today()) : null;
   const w = S.wx[wxKey(p)], wi = waterInfo(p), fi = fertInfo(p);
   const lastPh = photosOf(p.id)[0];
-  let ai = any ? esc(any.summary) : '';
+  // AI 摘要：最新一張整株＋最新一張近照（各一行）
+  const lw = anas.find(x => x.ph.kind === '整株'), lc = anas.find(x => x.ph.kind === '芽點');
+  let ai = [lw, lc].filter(Boolean).sort((x, y) => x.ph.takenAt < y.ph.takenAt ? 1 : -1).map(x => `${md(x.ph.takenAt)}${x.ph.kind === '芽點' ? ' 近照' : ''}｜${esc(x.a.summary)}`).join('<br>');
   if (lastPh && (lastPh.status === 'queued' || lastPh.status === 'new')) ai = '最新照片排隊分析中';
   const num = v => v == null || v < 0 ? '—' : v;
+  const a = { antlerCount: cnt('antlerCount'), shieldCount: cnt('shieldCount') };
   $('#view').innerHTML = `<div class="home">
     <div class="top">${S.plants.length > 1 ? `<button class="psw" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
     <div class="fill"></div>
