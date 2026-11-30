@@ -18,6 +18,14 @@ const LS_SET = 'staghorn.settings', LS_DATA = DEMO ? 'staghorn.demo' : 'staghorn
 const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyZ2p5HtkMZjPP7ADAaQTi3-qD0QoibwUAJnMO9VAshqSCTq-Qwsr6s4Lv0-tL3HodiMw/exec';
 const DEFAULT_LAT = 25.03, DEFAULT_LON = 121.56;   // 沒設天氣地點時用台北
 if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('standalone');
+// iPhone 主畫面 App（狀態列透明）時，iOS 給網頁的高度少算狀態列那一截，底部會多出空白 → 改用整個螢幕高度
+function fitScreen() {
+  if (!document.documentElement.classList.contains('standalone')) return;
+  const portrait = innerHeight >= innerWidth;
+  const sh = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  document.documentElement.style.setProperty('--apph', Math.max(innerHeight, sh) + 'px');
+}
+fitScreen(); addEventListener('resize', fitScreen); addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
 
 const DEFAULT_PLANT = {
   name: '鹿角蕨', cultivar: 'Dwarf Tatsuta × OMG × Copper Will', startDate: '2026-11-22', location: '陽台',
@@ -193,8 +201,8 @@ function render() {
 function renderHome(p) {
   const lb = latestAna(p.id), any = lb && lb.a;
   const anas = photosOf(p.id).map(ph => ({ ph, a: anaOf(ph) })).filter(x => x.a);   // 新到舊
-  // 片數：取最近一次「數得出來」的整株照（AI 數不清填 -1，就往前找）
-  const cnt = k => { const x = anas.find(x => x.ph.kind === '整株' && x.a[k] >= 0); return x ? x.a[k] : null; };
+  // 片數：取最近一次「數得出來」的照片（AI 數不清填 -1，就往前找；近照拍營養葉時也會數）
+  const cnt = k => { const x = anas.find(x => x.a[k] >= 0); return x ? x.a[k] : null; };
   // 芽點：取最近一次看得清楚的判斷（近照優先，因為整株照常看不清楚芽點）
   const budOf = x => (x.a.items || []).find(i => i.k === '芽點');
   const clear = x => { const b = budOf(x); return b && !['看不清楚', '補拍近照'].includes(b.tag); };

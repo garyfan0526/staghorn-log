@@ -184,7 +184,8 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
 判斷規則：
 - 營養葉（盾葉）是貼著板子或水苔、圓形或扇形的葉子；鹿角葉（孢子葉）是往外伸、會分岔的葉子。舊營養葉變褐色乾燥是正常的，濕爛發黑才是問題。
 - 照片太暗、太糊、角度看不到的項目，tag 一律寫「看不清楚」，不要猜。病蟲害只有在照片清楚看到時才判定有問題。
-- antlerCount／shieldCount：數得出來才填，數不清填 -1。芽點近照通常數不了，填 -1。
+- antlerCount／shieldCount：照片裡數得出來就填（近照也一樣，看得到營養葉就數營養葉）；剛冒出來、還是綠色的小營養葉也要算進 shieldCount；真的數不清才填 -1。
+- 照片若是在拍營養葉，「新葉」那一項要寫出營養葉的狀況（例如「新營養葉約 2 公分，綠色」）。
 - items 固定五項，k 依序是：新葉、鹿角葉、葉色、芽點、病蟲害。v 是 15 字內的白話描述；tag 只能是：正常、成長、注意、看不清楚、無、補拍近照。
 - health：健康、注意、警告 三選一。
 - summary：40 字內，跟上一張比較的重點。
@@ -222,6 +223,17 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
     ph.error = String(err.message || err).slice(0, 300);
     withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
     return { status: ph.status, photo: ph };
+  }
+}
+
+// 手動：在編輯器執行，依拍攝日期由舊到新把所有照片重新分析（改了提示詞或日期之後用；每張耗 1 次額度）
+function reanalyzeAll() {
+  const list = readAll_(SH_PHOTO, PHOTO_COLS).sort((a, b) => a.takenAt < b.takenAt ? -1 : 1);
+  for (const ph of list) {
+    const r = analyzePhoto_(ph.id, Date.now() + 50000);
+    const a = r.photo && r.photo.analysis ? JSON.parse(r.photo.analysis) : {};
+    Logger.log(`${ph.takenAt} ${ph.kind} → ${r.status}｜鹿角葉 ${a.antlerCount}、營養葉 ${a.shieldCount}｜${a.summary || r.photo.error}`);
+    if (r.status === 'queued') { Logger.log('額度用完，先停'); break; }
   }
 }
 
