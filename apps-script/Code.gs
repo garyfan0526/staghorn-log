@@ -106,6 +106,14 @@ const ACTIONS = {
     return analyzePhoto_(ph.id, Date.now() + 50000);
   },
   analyze(req) { return analyzePhoto_(req.id, Date.now() + 50000); },
+  updatePhoto(req) {
+    const ph = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.id === req.id);
+    if (!ph) throw new Error('找不到照片');
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(req.takenAt || '')) throw new Error('日期格式不對');
+    ph.takenAt = req.takenAt;
+    withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
+    return { photo: ph };
+  },
   deletePhoto(req) {
     const ph = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.id === req.id);
     withLock_(() => deleteRow_(SH_PHOTO, req.id));
@@ -154,7 +162,8 @@ function analyzePhoto_(id, deadline) {
   const ph = photos.find(x => x.id === id);
   if (!ph) throw new Error('找不到照片');
   const plant = readAll_(SH_PLANT, PLANT_COLS).find(x => x.id === ph.plantId) || {};
-  const prev = photos.filter(x => x.plantId === ph.plantId && x.kind === ph.kind && x.id !== ph.id && x.takenAt < ph.takenAt)
+  const prev = photos.filter(x => x.plantId === ph.plantId && x.kind === ph.kind && x.id !== ph.id &&
+      (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
     .sort((a, b) => a.takenAt < b.takenAt ? 1 : -1)[0];
   const logs = readAll_(SH_LOG, LOG_COLS).filter(l => l.plantId === ph.plantId).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15);
   const wx = weather_(plant);

@@ -99,6 +99,10 @@ const Api = {
     if (j.suggestion) S.suggestions.push(j.suggestion);
     return j;
   },
+  async updatePhoto(ph) {
+    if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, takenAt: ph.takenAt }); if (j.photo) upsertLocal(S.photos, j.photo); }
+    else { upsertLocal(S.photos, ph); this.persist(); }
+  },
   async deletePhoto(id) {
     if (this.remote()) await this.post('deletePhoto', { id });
     S.photos = S.photos.filter(x => x.id !== id); if (!this.remote()) this.persist();
@@ -257,7 +261,9 @@ function renderPhoto(p) {
   const ph = S.photos.find(x => x.id === S.photoId);
   if (!ph) return go('timeline');
   const a = anaOf(ph);
-  const prev = (a && a.prevId && S.photos.find(x => x.id === a.prevId)) || photosOf(ph.plantId, ph.kind).find(x => x.takenAt < ph.takenAt);
+  const before = x => x.id !== ph.id && (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt));
+  const pa = a && a.prevId && S.photos.find(x => x.id === a.prevId);
+  const prev = (pa && before(pa) && pa) || photosOf(ph.plantId, ph.kind).find(before);
   const cmp = prev
     ? `<div class="cmp" id="cmp"><img src="${imgSrc(prev)}" alt=""><img class="r" src="${imgSrc(ph)}" alt=""><div class="ln"></div><div class="kn">⇆</div><span class="lb" style="left:10px">${md(prev.takenAt)}</span><span class="lb" style="right:10px">${md(ph.takenAt)}</span></div>`
     : `<div class="cmp"><img src="${imgSrc(ph)}" alt=""><span class="lb" style="right:10px">${md(ph.takenAt)}</span></div>`;
@@ -272,7 +278,7 @@ function renderPhoto(p) {
   $('#view').innerHTML = `<div class="pg">
     <div class="hd"><div style="display:flex;align-items:center"><button class="back" id="back">‹</button><div><div class="t">${md(ph.takenAt)} 分析</div><div class="s">${prev ? `跟 ${md(prev.takenAt)} 比較` : ph.kind === '芽點' ? '芽點近照' : '整株'}${ph.by ? '・' + esc(ph.by) + ' 拍' : ''}</div></div></div>${a ? `<span class="pill ${healthCls(a.health)}">${esc(a.health)}</span>` : ''}</div>
     ${cmp}${body}
-    <div class="acts">${Api.remote() && ph.status !== 'ok' ? `<button class="btn" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除照片</button></div>${SIG}</div>`;
+    <div class="acts"><button class="btn ghost" id="cd">改日期</button>${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
   $('#back').onclick = () => go('timeline');
   const c = $('#cmp');
   if (c) {
@@ -280,10 +286,23 @@ function renderPhoto(p) {
     c.onpointerdown = e => { c.setPointerCapture(e.pointerId); set(e.clientX); c.onpointermove = ev => set(ev.clientX); };
     c.onpointerup = c.onpointercancel = () => { c.onpointermove = null; };
   }
-  if ($('#re')) $('#re').onclick = async () => {
+  const reanalyze = async () => {
     toast('<span class="spin"></span>AI 分析中…', 0);
     try { const j = await Api.analyze(ph.id); toast(j.status === 'ok' ? '分析完成' : j.status === 'queued' ? 'AI 額度用完，已排隊' : '分析失敗'); } catch (e) { toast(e.message, 4000, true); }
     render();
+  };
+  if ($('#re')) $('#re').onclick = reanalyze;
+  $('#cd').onclick = () => {
+    sheet(`<h3>改拍攝日期</h3>
+      <div class="grp"><div class="it"><span class="k">日期</span><input type="date" id="cdD" value="${ph.takenAt.slice(0, 10)}" max="${today()}"></div></div>
+      <div class="row2"><button class="btn ghost" data-close>取消</button><button class="btn" id="cdOk">儲存</button></div>`);
+    $('#cdOk').onclick = async () => {
+      const d = $('#cdD').value;
+      closeOverlay();
+      if (!d || d === ph.takenAt.slice(0, 10)) return;
+      ph.takenAt = d + ph.takenAt.slice(10);
+      try { await Api.updatePhoto(ph); render(); if (Api.remote()) await reanalyze(); else toast('已改日期'); } catch (e) { toast(e.message, 4000, true); }
+    };
   };
   $('#del').onclick = async () => {
     if (!confirm('刪除這張照片？（雲端硬碟的檔案會進垃圾桶，30 天內可還原）')) return;
@@ -512,10 +531,38 @@ function pickFile(kind) {
   f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
     stopStream();
-    try { const img = await loadImage(file); openAlign(img, kind, localISO(new Date(file.lastModified || Date.now()))); }
+    // 拍攝日期：先讀照片 EXIF；iPhone 從相簿選的檔案「修改時間」會變成選取當下，所以不能只靠 lastModified
+    const ex = await exifDate(file);
+    const lm = file.lastModified && Date.now() - file.lastModified > 5 * 60e3 ? localISO(new Date(file.lastModified)) : null;
+    try { const img = await loadImage(file); openAlign(img, kind, ex || lm || localISO()); }
     catch (e) { toast(e.message, 3000, true); }
   };
   f.click();
+}
+// 讀 JPEG 的 EXIF 拍攝時間（DateTimeOriginal → DateTimeDigitized → DateTime），回傳 'YYYY-MM-DDTHH:MM' 或 null
+async function exifDate(file) {
+  try {
+    const buf = await file.slice(0, 256 * 1024).arrayBuffer(), v = new DataView(buf);
+    if (v.getUint16(0) !== 0xFFD8) return null;
+    let o = 2;
+    while (o < v.byteLength - 10) {
+      const m = v.getUint16(o), len = v.getUint16(o + 2);
+      if ((m & 0xFF00) !== 0xFF00) break;
+      if (m === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) {
+        const t = o + 10, le = v.getUint16(t) === 0x4949;
+        const g16 = p => v.getUint16(t + p, le), g32 = p => v.getUint32(t + p, le);
+        const ifd = off => { const r = {}, n = g16(off); for (let i = 0; i < n; i++) { const e = off + 2 + i * 12; r[g16(e)] = { count: g32(e + 4), val: g32(e + 8) }; } return r; };
+        const str = en => { let s = ''; for (let i = 0; i < en.count - 1; i++) s += String.fromCharCode(v.getUint8(t + en.val + i)); return s; };
+        const i0 = ifd(g32(4)); let d = '';
+        if (i0[0x8769]) { const ex = ifd(i0[0x8769].val); d = (ex[0x9003] && str(ex[0x9003])) || (ex[0x9004] && str(ex[0x9004])) || ''; }
+        if (!d && i0[0x0132]) d = str(i0[0x0132]);
+        const mm = /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d)/.exec(d);
+        return mm && mm[1] !== '0000' ? `${mm[1]}-${mm[2]}-${mm[3]}T${mm[4]}:${mm[5]}` : null;
+      }
+      o += 2 + len;
+    }
+  } catch (e) { /* 讀不到就算了 */ }
+  return null;
 }
 function loadImage(src) {
   return new Promise((ok, fail) => {
@@ -538,6 +585,7 @@ function openAlign(img, kind, takenAt) {
     <div class="ctl">
       <div class="sl"><span class="lb">上次</span><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span></div>
       <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.5" value="0"><span id="aRotv">0°</span></div>
+      <div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
       <div class="typ">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>
     </div></div>`);
   const stg = $('#stg'), nw = $('#nw');
@@ -579,8 +627,9 @@ function openAlign(img, kind, takenAt) {
     x.drawImage(img, -iw / 2, -ih / 2);
     return c.toDataURL('image/jpeg', 0.86);
   };
-  $('#aOk').onclick = () => { const d = out(T); closeOverlay(); savePhoto({ kind, data: d, takenAt }); };
-  $('#aSkip').onclick = () => { const d = out({ x: 0, y: 0, s: 1, r: 0 }); closeOverlay(); savePhoto({ kind, data: d, takenAt }); };
+  const when = () => { const d = $('#aDate').value; return d ? (d === takenAt.slice(0, 10) ? takenAt : d + 'T12:00') : takenAt; };
+  $('#aOk').onclick = () => { const d = out(T), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
+  $('#aSkip').onclick = () => { const d = out({ x: 0, y: 0, s: 1, r: 0 }), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
 }
 
 /* 存照片＋AI 分析 */

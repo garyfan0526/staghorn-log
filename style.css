@@ -210,3 +210,4 @@ input,select{font:inherit;color:inherit}
 #toast.err{background:rgba(160,50,40,.95)}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:8px}
 @keyframes sp{to{transform:rotate(360deg)}}
+.sl .dt-in{flex:1;background:#2a2e2b;color:#fff;border:1px solid #555;border-radius:8px;padding:6px 10px;color-scheme:dark;font-family:var(--serif)}
