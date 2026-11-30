@@ -203,6 +203,9 @@ function renderHome(p) {
   const anas = photosOf(p.id).map(ph => ({ ph, a: anaOf(ph) })).filter(x => x.a);   // 新到舊
   // 片數：取最近一次「數得出來」的照片（AI 數不清填 -1，就往前找；近照拍營養葉時也會數）
   const cnt = k => { const x = anas.find(x => x.a[k] >= 0); return x ? x.a[k] : null; };
+  // 營養葉不會突然消失，單張角度擋住常被數成 0 → 取最近兩週內數到的最大值
+  const shield = () => { const xs = anas.filter(x => x.a.shieldCount >= 0); if (!xs.length) return null;
+    const t0 = xs[0].ph.takenAt; return Math.max(...xs.filter(x => dayDiff(x.ph.takenAt, t0) <= 14).map(x => x.a.shieldCount)); };
   // 芽點：取最近一次看得清楚的判斷（近照優先，因為整株照常看不清楚芽點）
   const budOf = x => (x.a.items || []).find(i => i.k === '芽點');
   const clear = x => { const b = budOf(x); return b && !['看不清楚', '補拍近照'].includes(b.tag); };
@@ -216,7 +219,7 @@ function renderHome(p) {
   let ai = [lw, lc].filter(Boolean).sort((x, y) => x.ph.takenAt < y.ph.takenAt ? 1 : -1).map(x => `${md(x.ph.takenAt)}${x.ph.kind === '芽點' ? ' 近照' : ''}｜${esc(x.a.summary)}`).join('<br>');
   if (lastPh && (lastPh.status === 'queued' || lastPh.status === 'new')) ai = '最新照片排隊分析中';
   const num = v => v == null || v < 0 ? '—' : v;
-  const a = { antlerCount: cnt('antlerCount'), shieldCount: cnt('shieldCount') };
+  const a = { antlerCount: cnt('antlerCount'), shieldCount: shield() };
   $('#view').innerHTML = `<div class="home">
     <div class="top">${S.plants.length > 1 ? `<button class="psw" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
     <div class="fill"></div>
