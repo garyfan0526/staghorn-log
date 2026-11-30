@@ -211,3 +211,6 @@ input,select{font:inherit;color:inherit}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:8px}
 @keyframes sp{to{transform:rotate(360deg)}}
 .sl .dt-in{flex:1;background:#2a2e2b;color:#fff;border:1px solid #555;border-radius:8px;padding:6px 10px;color-scheme:dark;font-family:var(--serif)}
+.cities{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.cities button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 0;font-size:14px;font-family:var(--serif)}
+.cities button.on{border-color:var(--g);color:var(--g);font-weight:700;background:var(--leafbg)}

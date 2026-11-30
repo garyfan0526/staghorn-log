@@ -405,7 +405,7 @@ function renderSettings(p) {
     <div class="grp">
       <div class="it"><span class="k">位置</span>${seg('location', ['陽台', '室內'])}</div>
       <div class="it"><span class="k">寒流警告<small>最低溫低於</small></span>${stp('coldWarn', '°C', 0, 20)}</div>
-      <div class="it"><span class="k">天氣地點<small>${p.lat ? `${(+p.lat).toFixed(2)}, ${(+p.lon).toFixed(2)}` : '台北（預設）'}</small></span><button class="mini" id="geo">用目前位置</button></div>
+      <div class="it"><span class="k">天氣地點</span><button class="mini" id="geo">${esc(p.lat ? (p.placeName || `${(+p.lat).toFixed(2)}, ${(+p.lon).toFixed(2)}`) : '臺北市')} ›</button></div>
     </div>
     <div class="sec"><svg viewBox="0 0 24 24" stroke="#7a8079"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>這支手機</div>
     <div class="grp">
@@ -428,13 +428,7 @@ function renderSettings(p) {
     p[el.dataset.k] = b.dataset.v; el.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); savePlantSoon();
   }));
   $('#tgAuto').onclick = () => { p.waterAuto = p.waterAuto === '1' ? '0' : '1'; $('#tgAuto').classList.toggle('on', p.waterAuto === '1'); savePlantSoon(); };
-  $('#geo').onclick = () => {
-    if (!navigator.geolocation) return toast('這個瀏覽器不能定位', 3000, true);
-    navigator.geolocation.getCurrentPosition(async pos => {
-      p.lat = pos.coords.latitude.toFixed(2); p.lon = pos.coords.longitude.toFixed(2); p.placeName = '目前位置';
-      try { await Api.savePlant(p); await loadWeather(p); toast('天氣地點已更新'); render(); } catch (e) { toast(e.message, 4000, true); }
-    }, () => toast('沒有取得位置權限', 3000, true), { timeout: 10000 });
-  };
+  $('#geo').onclick = () => placeSheet(p);
   $('#psel').onchange = e => {
     if (e.target.value === '+') { e.target.value = p.id; return addPlantSheet(); }
     S.settings.plantId = e.target.value; saveSettings(); loadWeather(plant()).then(render); render();
@@ -446,6 +440,35 @@ function renderSettings(p) {
   const reconnect = async () => { saveSettings(); try { await Api.load(); await ensurePlant(); toast('已連線'); } catch (e) { toast(e.message, 4000, true); } render(); };
   $('#sPass').onchange = e => { S.settings.pass = e.target.value.trim(); reconnect(); };
   if (!DEMO) $('#sApi').onchange = e => { S.settings.apiUrl = e.target.value.trim(); reconnect(); };
+}
+// 天氣地點：選縣市，或用手機定位
+const CITIES = [['臺北市', 25.04, 121.56], ['新北市', 25.01, 121.47], ['基隆市', 25.13, 121.74], ['桃園市', 24.99, 121.30], ['新竹市', 24.80, 120.97], ['新竹縣', 24.84, 121.01],
+  ['苗栗縣', 24.56, 120.82], ['臺中市', 24.15, 120.67], ['彰化縣', 24.08, 120.54], ['南投縣', 23.91, 120.68], ['雲林縣', 23.71, 120.43], ['嘉義市', 23.48, 120.45],
+  ['嘉義縣', 23.46, 120.26], ['臺南市', 22.99, 120.21], ['高雄市', 22.63, 120.30], ['屏東縣', 22.67, 120.49], ['宜蘭縣', 24.75, 121.75], ['花蓮縣', 23.99, 121.60],
+  ['臺東縣', 22.76, 121.14], ['澎湖縣', 23.57, 119.58], ['金門縣', 24.43, 118.32], ['連江縣', 26.16, 119.95]];
+function placeSheet(p) {
+  const cur = p.placeName || '臺北市';
+  sheet(`<h3>天氣地點</h3>
+    <button class="btn ghost full" id="plGeo">用目前位置</button>
+    <div class="cities">${CITIES.map(c => `<button class="${c[0] === cur ? 'on' : ''}" data-c="${c[0]}">${c[0]}</button>`).join('')}</div>
+    <div class="row2"><button class="btn ghost" data-close>取消</button></div>`);
+  const setPlace = async (lat, lon, name) => {
+    closeOverlay();
+    p.lat = (+lat).toFixed(2); p.lon = (+lon).toFixed(2); p.placeName = name;
+    try { await Api.savePlant(p); await loadWeather(p); toast(`天氣地點：${name}`); render(); } catch (e) { toast(e.message, 4000, true); }
+  };
+  document.querySelectorAll('.cities button').forEach(b => b.onclick = () => { const c = CITIES.find(x => x[0] === b.dataset.c); setPlace(c[1], c[2], c[0]); });
+  $('#plGeo').onclick = () => {
+    if (!navigator.geolocation) return toast('這個瀏覽器不能定位，請選縣市', 3500, true);
+    $('#plGeo').innerHTML = '<span class="spin" style="border-color:rgba(0,0,0,.2);border-top-color:var(--g)"></span>定位中…';
+    navigator.geolocation.getCurrentPosition(
+      pos => setPlace(pos.coords.latitude, pos.coords.longitude, '目前位置'),
+      err => {
+        $('#plGeo').textContent = '用目前位置';
+        toast(err.code === 1 ? '定位權限沒開：iPhone 設定 → 隱私權與安全性 → 定位服務 → Safari 網站 → 使用 App 期間。或直接選縣市' : '定位失敗，請直接選縣市', 6000, true);
+      },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 3600e3 });
+  };
 }
 function addPlantSheet() {
   let prof = null;
