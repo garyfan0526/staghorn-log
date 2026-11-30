@@ -5,7 +5,7 @@
 ## 目前狀態（2026-11-30）
 - ✅ 已上線：**https://garyfan0526.github.io/staghorn-log/**（iPhone 用 Safari 開 →「分享 → 加入主畫面」→ 設定頁輸入通關密碼和名字）
 - ✅ 後端：Apps Script「鹿角蕨成長紀錄 API」，在 **beeckham03@gmail.com** 帳號（跟 GT7 同帳號）；試算表「鹿角蕨成長紀錄」、雲端硬碟「鹿角蕨照片」、每小時重試排程都已建立
-  - 部署網址 `AKfycbyZ2p5…/exec`（第 1 版），寫在 `app.js` 的 `DEFAULT_API_URL`
+  - 部署網址 `AKfycbyZ2p5…/exec`（目前第 2 版），寫在 `app.js` 的 `DEFAULT_API_URL`
   - Gemini 金鑰沿用 GT7 那 4 把（`GEMINI_API_KEY`～`_4`，2026-11-30 testKeys 全部有效），兩個 App 共用額度
 - ✅ 前端 7 個畫面本機示範模式實測過
 - ⏳ 手機實機（iPhone 相機疊圖、上傳＋AI 分析）待 Gary 實測
@@ -43,6 +43,7 @@
 ### 照片
 - 整株照統一裁成 3:4（1200×1600）。相機拍照時直接裁取景框；相簿照片經「對位」畫面（拖移、雙指縮放、旋轉，疊上一張半透明比對）後裁切
 - 同一盆植物、同一張照片（雜湊相同）不會存兩次
+- 拍攝日期：相機拍＝當下；相簿選＝讀照片 EXIF 拍攝時間（`exifDate()`），讀不到才用檔案修改時間（iPhone 從相簿選時修改時間會變成選取當下，所以 5 分鐘內的不採用），都沒有就是今天。對位畫面可以改日期；分析頁「改日期」改完會自動重新分析（後端 `updatePhoto`，版本 2）
 
 ## 從零部署（備查）
 1. script.google.com 新專案，貼上 `Code.gs`、`appsscript.json`；指令碼屬性加 `GEMINI_API_KEY`、`PASSCODE`
