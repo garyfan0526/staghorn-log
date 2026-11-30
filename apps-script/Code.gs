@@ -1,0 +1,348 @@
+/**
+ * 鹿角蕨成長紀錄 — Google Apps Script 後端
+ *
+ * 第一次部署：
+ *  1. 專案設定 → 指令碼屬性，新增：
+ *       GEMINI_API_KEY = Gemini 金鑰（可再加 GEMINI_API_KEY_2 ～ _6，額度滿會自動換下一把）
+ *       PASSCODE       = 自訂通關密碼（每支手機第一次開網頁要輸入一樣的）
+ *     （可選）GEMINI_MODELS = gemini-2.5-flash,gemini-flash-lite-latest
+ *  2. 在編輯器選 setup 執行並授權：建立 Sheet、Drive 資料夾、每小時重試排程。
+ *  3. 部署 → 新增部署作業 → 網頁應用程式：執行身分「我」、存取權「所有人」→ /exec 網址填進 app.js 的 DEFAULT_API_URL。
+ */
+
+const SH_PLANT = '植物', SH_PHOTO = '照片', SH_LOG = '照顧', SH_SUG = '建議';
+const PLANT_COLS = ['id', 'name', 'cultivar', 'startDate', 'location', 'lat', 'lon', 'placeName',
+  'fertType', 'fertName', 'fertInterval', 'fertStopTemp', 'coldWarn', 'waterRemind', 'waterAuto', 'createdAt'];
+const PHOTO_COLS = ['id', 'plantId', 'takenAt', 'kind', 'imageId', 'imageHash', 'by', 'status', 'analysis', 'error', 'createdAt'];
+const LOG_COLS = ['id', 'plantId', 'date', 'type', 'note', 'by', 'createdAt'];
+const SUG_COLS = ['id', 'plantId', 'photoId', 'createdAt', 'field', 'from', 'to', 'reason', 'status'];
+const DEFAULT_MODELS = 'gemini-2.5-flash,gemini-flash-lite-latest';
+const SUG_FIELDS = { waterRemind: '澆水提醒（天）', fertInterval: '施肥間隔（天）' };
+
+const props = () => PropertiesService.getScriptProperties();
+
+/* ───────── 初始化 ───────── */
+function setup() {
+  const p = props();
+  let ss;
+  if (p.getProperty('SHEET_ID')) ss = SpreadsheetApp.openById(p.getProperty('SHEET_ID'));
+  else { ss = SpreadsheetApp.create('鹿角蕨成長紀錄'); p.setProperty('SHEET_ID', ss.getId()); }
+  ensureSheet_(ss, SH_PLANT, PLANT_COLS);
+  ensureSheet_(ss, SH_PHOTO, PHOTO_COLS);
+  ensureSheet_(ss, SH_LOG, LOG_COLS);
+  ensureSheet_(ss, SH_SUG, SUG_COLS);
+  const def = ss.getSheetByName('工作表1') || ss.getSheetByName('Sheet1');
+  if (def && ss.getSheets().length > 1) ss.deleteSheet(def);
+  if (!p.getProperty('FOLDER_ID')) p.setProperty('FOLDER_ID', DriveApp.createFolder('鹿角蕨照片').getId());
+  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'processQueue')) {
+    ScriptApp.newTrigger('processQueue').timeBased().everyHours(1).create();
+  }
+  Logger.log('Sheet：' + ss.getUrl());
+  Logger.log('Drive 資料夾：' + DriveApp.getFolderById(p.getProperty('FOLDER_ID')).getUrl());
+  if (!p.getProperty('GEMINI_API_KEY')) Logger.log('⚠ 還沒設定 GEMINI_API_KEY');
+  if (!p.getProperty('PASSCODE')) Logger.log('⚠ 還沒設定 PASSCODE');
+}
+function ensureSheet_(ss, name, cols) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (sh.getLastRow() === 0) { sh.appendRow(cols); sh.setFrozenRows(1); }
+  else {  // 之後新增欄位時補表頭
+    const head = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0];
+    cols.forEach((c, i) => { if (head[i] !== c) sh.getRange(1, i + 1).setValue(c); });
+  }
+  return sh;
+}
+const ss_ = () => SpreadsheetApp.openById(props().getProperty('SHEET_ID'));
+const sheet_ = name => ss_().getSheetByName(name);
+
+/* ───────── HTTP 入口 ───────── */
+function doGet() { return json_({ ok: true, msg: 'Staghorn growth log API' }); }
+function doPost(e) {
+  try {
+    const req = JSON.parse(e.postData.contents);
+    const pass = props().getProperty('PASSCODE');
+    if (!pass || req.pass !== pass) throw new Error('通關密碼錯誤');
+    const fn = ACTIONS[req.action];
+    if (!fn) throw new Error('未知的動作：' + req.action);
+    return json_(Object.assign({ ok: true }, fn(req)));
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+const json_ = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+
+const ACTIONS = {
+  list() {
+    return {
+      plants: readAll_(SH_PLANT, PLANT_COLS),
+      photos: readAll_(SH_PHOTO, PHOTO_COLS),
+      logs: readAll_(SH_LOG, LOG_COLS),
+      suggestions: readAll_(SH_SUG, SUG_COLS),
+    };
+  },
+  savePlant(req) {
+    const p = req.plant;
+    if (!p || !p.id) throw new Error('缺少植物資料');
+    withLock_(() => upsert_(SH_PLANT, PLANT_COLS, p));
+    return { plant: p };
+  },
+  saveLog(req) {
+    const l = req.log;
+    if (!l || !l.id) throw new Error('缺少紀錄');
+    withLock_(() => upsert_(SH_LOG, LOG_COLS, l));
+    return { log: l };
+  },
+  deleteLog(req) { withLock_(() => deleteRow_(SH_LOG, req.id)); return {}; },
+
+  // 上傳照片＋分析（50 秒內沒分析完或額度滿 → 排隊，每小時自動重試）
+  addPhoto(req) {
+    const ph = req.photo;
+    if (!ph || !ph.id || !req.data) throw new Error('缺少照片');
+    const dup = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.imageHash && x.imageHash === ph.imageHash && x.plantId === ph.plantId);
+    if (dup) return { status: 'duplicate', photo: dup };
+    ph.imageId = saveImage_(req.data, req.mime, ph.imageHash);
+    ph.status = 'new'; ph.analysis = ''; ph.error = ''; ph.createdAt = new Date().toISOString();
+    withLock_(() => appendRow_(SH_PHOTO, PHOTO_COLS, ph));
+    return analyzePhoto_(ph.id, Date.now() + 50000);
+  },
+  analyze(req) { return analyzePhoto_(req.id, Date.now() + 50000); },
+  deletePhoto(req) {
+    const ph = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.id === req.id);
+    withLock_(() => deleteRow_(SH_PHOTO, req.id));
+    if (ph && ph.imageId) { try { DriveApp.getFileById(ph.imageId).setTrashed(true); } catch (e) { /* 已不存在 */ } }
+    return {};
+  },
+  resolveSuggestion(req) {
+    const s = readAll_(SH_SUG, SUG_COLS).find(x => x.id === req.id);
+    if (!s) throw new Error('找不到這則建議');
+    let plant = null;
+    withLock_(() => {
+      s.status = req.accept ? 'accepted' : 'dismissed';
+      upsert_(SH_SUG, SUG_COLS, s);
+      if (req.accept && SUG_FIELDS[s.field]) {
+        plant = readAll_(SH_PLANT, PLANT_COLS).find(x => x.id === s.plantId);
+        if (plant) { plant[s.field] = s.to; if (s.field === 'waterRemind') plant.waterAuto = '0'; upsert_(SH_PLANT, PLANT_COLS, plant); }
+      }
+    });
+    return { suggestion: s, plant };
+  },
+  // 新增植物時，請 AI 依品種給一份建議設定（使用者確認後才存）
+  suggestProfile(req) {
+    const prompt = `請根據這盆植物的名稱與品種，給台灣居家（陽台或室內）照顧的建議設定，只回傳 JSON。
+名稱：${req.name || ''}
+品種：${req.cultivar || ''}
+欄位：
+- fertType：「液肥」或「緩效肥」
+- fertName：台灣買得到的常見肥料與稀釋倍數，例如「花寶 2 號・8000 倍」
+- fertInterval：生長期施肥間隔天數（整數）
+- fertStopTemp：最低溫低於幾度暫停施肥（整數 °C）
+- coldWarn：最低溫低於幾度要防寒（整數 °C）
+- waterRemind：建議隔幾天提醒檢查介質乾濕（整數）
+- note：一句話說明這個品種照顧上最重要的事（繁體中文，30 字內）`;
+    const schema = { type: 'OBJECT', properties: {
+      fertType: { type: 'STRING' }, fertName: { type: 'STRING' }, fertInterval: { type: 'INTEGER' },
+      fertStopTemp: { type: 'INTEGER' }, coldWarn: { type: 'INTEGER' }, waterRemind: { type: 'INTEGER' }, note: { type: 'STRING' } },
+      required: ['fertType', 'fertName', 'fertInterval', 'fertStopTemp', 'coldWarn', 'waterRemind', 'note'] };
+    return { profile: gemini_([{ text: prompt }], schema, Date.now() + 40000) };
+  },
+  processQueue() { return processQueue(); },
+};
+
+/* ───────── 分析 ───────── */
+function analyzePhoto_(id, deadline) {
+  const photos = readAll_(SH_PHOTO, PHOTO_COLS);
+  const ph = photos.find(x => x.id === id);
+  if (!ph) throw new Error('找不到照片');
+  const plant = readAll_(SH_PLANT, PLANT_COLS).find(x => x.id === ph.plantId) || {};
+  const prev = photos.filter(x => x.plantId === ph.plantId && x.kind === ph.kind && x.id !== ph.id && x.takenAt < ph.takenAt)
+    .sort((a, b) => a.takenAt < b.takenAt ? 1 : -1)[0];
+  const logs = readAll_(SH_LOG, LOG_COLS).filter(l => l.plantId === ph.plantId).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15);
+  const wx = weather_(plant);
+  const days = plant.startDate ? Math.floor((new Date(ph.takenAt) - new Date(plant.startDate)) / 864e5) : '';
+  const prevA = prev && prev.analysis ? JSON.parse(prev.analysis) : null;
+
+  const prompt = `你是鹿角蕨（Platycerium）的照護助理。請看照片判斷這盆植物的狀況，只回傳 JSON。
+
+植物：${plant.name || '鹿角蕨'}${plant.cultivar ? '（' + plant.cultivar + '）' : ''}${days !== '' ? `，入住第 ${days} 天` : ''}，放在${plant.location || '陽台'}。
+這次照片：${ph.takenAt.slice(0, 10)}，${ph.kind === '芽點' ? '芽點近照' : '整株照'}（第 1 張圖）。
+${prev ? `上一張同類照片：${prev.takenAt.slice(0, 10)}（第 2 張圖）。請比較兩張的變化。${prevA ? `上次的判斷：鹿角葉 ${prevA.antlerCount} 片、營養葉 ${prevA.shieldCount} 片；${prevA.summary}` : ''}` : '這是第一張同類照片，沒有可以比較的。'}
+
+近期照顧紀錄（新到舊）：
+${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n') || '（沒有）'}
+天氣：${wx || '（不明）'}
+目前設定：${plant.fertType || '液肥'}「${plant.fertName || ''}」每 ${plant.fertInterval || 30} 天，最低溫低於 ${plant.fertStopTemp || 15}°C 停肥；澆水提醒每 ${plant.waterRemind || 3} 天。
+
+判斷規則：
+- 營養葉（盾葉）是貼著板子或水苔、圓形或扇形的葉子；鹿角葉（孢子葉）是往外伸、會分岔的葉子。舊營養葉變褐色乾燥是正常的，濕爛發黑才是問題。
+- 照片太暗、太糊、角度看不到的項目，tag 一律寫「看不清楚」，不要猜。病蟲害只有在照片清楚看到時才判定有問題。
+- antlerCount／shieldCount：數得出來才填，數不清填 -1。芽點近照通常數不了，填 -1。
+- items 固定五項，k 依序是：新葉、鹿角葉、葉色、芽點、病蟲害。v 是 15 字內的白話描述；tag 只能是：正常、成長、注意、看不清楚、無、補拍近照。
+- health：健康、注意、警告 三選一。
+- summary：40 字內，跟上一張比較的重點。
+- advice：60 字內的照顧建議，要參考天氣與照顧紀錄（例如低溫時不要建議施肥）。
+- suggestion：只有在照片或紀錄有明確依據、需要調整「澆水提醒天數」或「施肥間隔天數」時才填；field 為 waterRemind 或 fertInterval，to 為新的天數，reason 為 30 字內原因。沒有就 field 給空字串、to 給 0。
+- 全部用繁體中文。`;
+
+  const parts = [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: imageB64_(ph.imageId) } }];
+  if (prev && prev.imageId) { try { parts.push({ inline_data: { mime_type: 'image/jpeg', data: imageB64_(prev.imageId) } }); } catch (e) { /* 舊照片不見了就不比 */ } }
+  const schema = { type: 'OBJECT', properties: {
+    health: { type: 'STRING' }, summary: { type: 'STRING' }, advice: { type: 'STRING' },
+    antlerCount: { type: 'INTEGER' }, shieldCount: { type: 'INTEGER' },
+    items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { k: { type: 'STRING' }, v: { type: 'STRING' }, tag: { type: 'STRING' } }, required: ['k', 'v', 'tag'] } },
+    suggestion: { type: 'OBJECT', properties: { field: { type: 'STRING' }, to: { type: 'INTEGER' }, reason: { type: 'STRING' } } },
+  }, required: ['health', 'summary', 'advice', 'antlerCount', 'shieldCount', 'items'] };
+
+  try {
+    const out = gemini_(parts, schema, deadline);
+    out.prevId = prev ? prev.id : '';
+    const sug = out.suggestion || {};
+    delete out.suggestion;
+    ph.status = 'ok'; ph.analysis = JSON.stringify(out); ph.error = '';
+    let newSug = null;
+    withLock_(() => {
+      upsert_(SH_PHOTO, PHOTO_COLS, ph);
+      if (SUG_FIELDS[sug.field] && sug.to > 0 && String(sug.to) !== String(plant[sug.field] || '')) {
+        newSug = { id: Utilities.getUuid(), plantId: ph.plantId, photoId: ph.id, createdAt: new Date().toISOString(),
+          field: sug.field, from: plant[sug.field] || '', to: String(sug.to), reason: sug.reason || '', status: 'pending' };
+        appendRow_(SH_SUG, SUG_COLS, newSug);
+      }
+    });
+    return { status: 'ok', photo: ph, suggestion: newSug };
+  } catch (err) {
+    ph.status = err.quota ? 'queued' : 'error';
+    ph.error = String(err.message || err).slice(0, 300);
+    withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
+    return { status: ph.status, photo: ph };
+  }
+}
+
+// 每小時：把排隊中的照片重新分析
+function processQueue() {
+  const q = readAll_(SH_PHOTO, PHOTO_COLS).filter(x => x.status === 'queued' || x.status === 'new');
+  const end = Date.now() + 240000;
+  let done = 0;
+  for (const ph of q) {
+    if (Date.now() > end) break;
+    const r = analyzePhoto_(ph.id, end);
+    if (r.status === 'ok') done++;
+    else if (r.status === 'queued') break;   // 額度還是滿的，下個小時再試
+  }
+  return { done, left: q.length - done };
+}
+
+// 天氣（Open-Meteo，免金鑰）：今天與未來 7 天最高／最低溫
+function weather_(plant) {
+  const lat = Number(plant.lat) || 25.03, lon = Number(plant.lon) || 121.56;
+  try {
+    const r = UrlFetchApp.fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&current=temperature_2m,relative_humidity_2m&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FTaipei&forecast_days=7`, { muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return '';
+    const j = JSON.parse(r.getContentText());
+    const d = j.daily;
+    return `現在 ${j.current.temperature_2m}°C、濕度 ${j.current.relative_humidity_2m}%；未來 7 天 ` +
+      d.time.map((t, i) => `${t.slice(5)} ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}°C`).join('、');
+  } catch (e) { return ''; }
+}
+
+/* ───────── Gemini（多金鑰輪替，沿用 GT7 戰績簿的做法） ───────── */
+function gemini_(parts, schema, deadline) {
+  if (!geminiKeys_().length) throw new Error('後端還沒設定 GEMINI_API_KEY');
+  const body = { contents: [{ parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json', responseSchema: schema } };
+  const models = (props().getProperty('GEMINI_MODELS') || DEFAULT_MODELS).split(',').map(s => s.trim()).filter(Boolean);
+  const keys = geminiKeys_();
+  const cache = CacheService.getScriptCache();
+  let lastMsg = '';
+  for (const m of models) {
+    for (const k of keys) {
+      const tag = `gx:${k.no}:${m}`;
+      if (cache.get(tag)) { lastMsg = `金鑰${k.no}/${m} 先前已滿`; continue; }
+      if (deadline && Date.now() > deadline) { const e = new Error(`分析逾時（最後：${lastMsg || '無'}）`); e.quota = true; throw e; }
+      const lowThink = !cache.get('nothink:' + m);
+      const send = withThink => {
+        const b = JSON.parse(JSON.stringify(body));
+        if (withThink) b.generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+        const t = Date.now();
+        const r = UrlFetchApp.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': k.key },
+          payload: JSON.stringify(b), muteHttpExceptions: true,
+        });
+        console.log(`[Gemini] 金鑰${k.no}/${m}${withThink ? '（低思考）' : ''} → HTTP ${r.getResponseCode()}，${Date.now() - t}ms`);
+        return r;
+      };
+      let res = send(lowThink);
+      if (lowThink && res.getResponseCode() === 400 && /thinking/i.test(res.getContentText())) { cache.put('nothink:' + m, '1', 21600); res = send(false); }
+      const code = res.getResponseCode(), text = res.getContentText();
+      if (code === 200) {
+        const j = JSON.parse(text);
+        const out = JSON.parse(j.candidates[0].content.parts.map(p => p.text || '').join(''));
+        out.model = m; out.keyNo = k.no;
+        return out;
+      }
+      lastMsg = `金鑰${k.no}/${m} → ${code}`;
+      if (code === 429) { cache.put(tag, '1', 1800); continue; }
+      if (code === 503 || code === 500) continue;
+      if (code === 404 || code === 403 || (code === 400 && /API key|API_KEY/i.test(text))) { cache.put(tag, '1', 21600); continue; }
+      throw new Error(`Gemini ${code}: ${text.slice(0, 300)}`);
+    }
+  }
+  const err = new Error(`Gemini 額度用完或暫時無法使用（最後：${lastMsg}）`);
+  err.quota = true;
+  throw err;
+}
+function geminiKeys_() {
+  const p = props(), out = [];
+  ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4', 'GEMINI_API_KEY_5', 'GEMINI_API_KEY_6'].forEach((n, i) => {
+    const v = String(p.getProperty(n) || '').trim();
+    if (v) out.push({ name: n, no: i + 1, key: v });
+  });
+  return out;
+}
+// 診斷：在編輯器執行，檢查每把金鑰是否有效（不消耗額度）
+function testKeys() {
+  const models = (props().getProperty('GEMINI_MODELS') || DEFAULT_MODELS).split(',').map(s => s.trim());
+  for (const k of geminiKeys_()) {
+    const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': k.key }, muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) { Logger.log(`❌ ${k.name} 無效：HTTP ${res.getResponseCode()}`); continue; }
+    const names = (JSON.parse(res.getContentText()).models || []).map(x => x.name.replace('models/', ''));
+    Logger.log(`✅ ${k.name} 有效；模型：` + models.map(m => `${m}${names.includes(m) ? '✓' : '✗'}`).join('、'));
+  }
+  CacheService.getScriptCache().removeAll(geminiKeys_().flatMap(k => models.map(m => `gx:${k.no}:${m}`)));
+}
+
+/* ───────── Drive ───────── */
+function saveImage_(b64, mime, hash) {
+  const folder = DriveApp.getFolderById(props().getProperty('FOLDER_ID'));
+  const name = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd-HHmmss') + '-' + String(hash || '').slice(0, 8) + '.jpg';
+  const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b64), mime || 'image/jpeg', name));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); // 前端要能直接顯示
+  return file.getId();
+}
+const imageB64_ = id => Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes());
+
+/* ───────── Sheet 工具 ───────── */
+function readAll_(name, cols) {
+  const sh = sheet_(name), n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, cols.length).getDisplayValues()
+    .map(row => Object.fromEntries(cols.map((c, i) => [c, row[i]])))
+    .filter(o => o.id);
+}
+function writeRow_(sh, r, cols, obj) {
+  sh.getRange(r, 1, 1, cols.length).setNumberFormat('@').setValues([cols.map(c => obj[c] == null ? '' : String(obj[c]))]);
+}
+function appendRow_(name, cols, obj) { const sh = sheet_(name); writeRow_(sh, sh.getLastRow() + 1, cols, obj); }
+function findRow_(name, id) {
+  const sh = sheet_(name), n = sh.getLastRow();
+  if (n < 2) return -1;
+  const i = sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0])).indexOf(String(id));
+  return i < 0 ? -1 : i + 2;
+}
+function upsert_(name, cols, obj) {
+  const r = findRow_(name, obj.id);
+  if (r < 0) appendRow_(name, cols, obj); else writeRow_(sheet_(name), r, cols, obj);
+}
+function deleteRow_(name, id) { const r = findRow_(name, id); if (r > 0) sheet_(name).deleteRow(r); }
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
