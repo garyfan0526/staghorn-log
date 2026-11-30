@@ -215,4 +215,3 @@ html.standalone,html.standalone body{background:var(--bg)}
 .cities{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
 .cities button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 0;font-size:14px;font-family:var(--serif)}
 .cities button.on{border-color:var(--g);color:var(--g);font-weight:700;background:var(--leafbg)}
-html.standalone #app,html.standalone #overlay{bottom:auto;height:var(--apph,100vh)}

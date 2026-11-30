@@ -18,15 +18,6 @@ const LS_SET = 'staghorn.settings', LS_DATA = DEMO ? 'staghorn.demo' : 'staghorn
 const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyZ2p5HtkMZjPP7ADAaQTi3-qD0QoibwUAJnMO9VAshqSCTq-Qwsr6s4Lv0-tL3HodiMw/exec';
 const DEFAULT_LAT = 25.03, DEFAULT_LON = 121.56;   // 沒設天氣地點時用台北
 if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('standalone');
-// iPhone 主畫面 App（狀態列透明）時，iOS 給網頁的高度少算狀態列那一截，底部會多出空白 → 改用整個螢幕高度
-function fitScreen() {
-  if (!document.documentElement.classList.contains('standalone')) return;
-  const portrait = innerHeight >= innerWidth;
-  const sh = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-  document.documentElement.style.setProperty('--apph', Math.max(innerHeight, sh) + 'px');
-}
-fitScreen(); addEventListener('resize', fitScreen); addEventListener('orientationchange', () => setTimeout(fitScreen, 300));
-
 const DEFAULT_PLANT = {
   name: '鹿角蕨', cultivar: 'Dwarf Tatsuta × OMG × Copper Will', startDate: '2026-11-22', location: '陽台',
   lat: '', lon: '', placeName: '', fertType: '液肥', fertName: '花寶 2 號・8000 倍', fertInterval: '30',
