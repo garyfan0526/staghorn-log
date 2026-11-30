@@ -18,6 +18,8 @@ const LOG_COLS = ['id', 'plantId', 'date', 'type', 'note', 'by', 'createdAt'];
 const SUG_COLS = ['id', 'plantId', 'photoId', 'createdAt', 'field', 'from', 'to', 'reason', 'status'];
 const DEFAULT_MODELS = 'gemini-2.5-flash,gemini-flash-lite-latest';
 const SUG_FIELDS = { waterRemind: '澆水提醒（天）', fertInterval: '施肥間隔（天）' };
+const SUG_RANGE = { waterRemind: [1, 14], fertInterval: [7, 60] };
+const sugOk_ = (f, v) => !!SUG_RANGE[f] && v >= SUG_RANGE[f][0] && v <= SUG_RANGE[f][1];
 
 const props = () => PropertiesService.getScriptProperties();
 
@@ -190,7 +192,7 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
 - health：健康、注意、警告 三選一。
 - summary：40 字內，跟上一張比較的重點。
 - advice：60 字內的照顧建議，要參考天氣與照顧紀錄（例如低溫時不要建議施肥）。
-- suggestion：只有在照片或紀錄有明確依據、需要調整「澆水提醒天數」或「施肥間隔天數」時才填；field 為 waterRemind 或 fertInterval，to 為新的天數，reason 為 30 字內原因。沒有就 field 給空字串、to 給 0。
+- suggestion：只有在照片或紀錄有明確依據、需要調整「澆水提醒天數」或「施肥間隔天數」時才填；field 為 waterRemind 或 fertInterval，to 為新的天數，reason 為 30 字內原因。沒有就 field 給空字串、to 給 0。澆水提醒只能 1～14 天、施肥間隔只能 7～60 天。天冷停肥已經由「停肥溫度」自動處理，不要為了停肥或暫停而改施肥間隔。
 - 全部用繁體中文。`;
 
   const parts = [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: imageB64_(ph.imageId) } }];
@@ -211,7 +213,7 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
     let newSug = null;
     withLock_(() => {
       upsert_(SH_PHOTO, PHOTO_COLS, ph);
-      if (SUG_FIELDS[sug.field] && sug.to > 0 && String(sug.to) !== String(plant[sug.field] || '')) {
+      if (sugOk_(sug.field, sug.to) && String(sug.to) !== String(plant[sug.field] || '')) {
         newSug = { id: Utilities.getUuid(), plantId: ph.plantId, photoId: ph.id, createdAt: new Date().toISOString(),
           field: sug.field, from: plant[sug.field] || '', to: String(sug.to), reason: sug.reason || '', status: 'pending' };
         appendRow_(SH_SUG, SUG_COLS, newSug);

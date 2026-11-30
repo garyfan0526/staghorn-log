@@ -453,7 +453,8 @@ function logSheet(type) {
 const SUG_NAME = { waterRemind: '澆水提醒', fertInterval: '施肥間隔' };
 function renderSettings(p) {
   const wi = waterInfo(p);
-  const sugs = S.suggestions.filter(s => s.plantId === p.id && s.status === 'pending');
+  const SUG_RANGE = { waterRemind: [1, 14], fertInterval: [7, 60] };
+  const sugs = S.suggestions.filter(s => s.plantId === p.id && s.status === 'pending' && SUG_RANGE[s.field] && +s.to >= SUG_RANGE[s.field][0] && +s.to <= SUG_RANGE[s.field][1]);
   const stp = (k, unit, min, max) => `<span class="stp" data-k="${k}" data-min="${min}" data-max="${max}"><button data-d="-1">−</button><b>${esc(p[k])} ${unit}</b><button data-d="1">＋</button></span>`;
   const seg = (k, opts) => `<span class="sg" data-k="${k}">${opts.map(o => `<button class="${p[k] === o ? 'on' : ''}" data-v="${o}">${o}</button>`).join('')}</span>`;
   $('#view').innerHTML = `<div class="pg">
