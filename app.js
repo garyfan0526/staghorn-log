@@ -709,6 +709,18 @@ async function ensurePlant() {
   S.settings.plantId = p.id; saveSettings();
 }
 document.querySelectorAll('#nav button[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+// 自動更新：主畫面捷徑常拿舊快取，開啟／切回 App 時比對線上 index.html 的版本號，有新版就重新載入
+const APP_V = +((document.querySelector('script[src*="app.js?v="]') || {}).src || '').split('v=')[1] || 0;
+async function checkUpdate() {
+  if (location.protocol === 'file:' || $('#overlay').classList.contains('show')) return;
+  try {
+    const t = await (await fetch('./?t=' + Date.now(), { cache: 'no-store' })).text();
+    const v = +((/app\.js\?v=(\d+)/.exec(t) || [])[1] || 0);
+    if (v > APP_V) location.reload();
+  } catch (e) { /* 離線就算了 */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+checkUpdate();
 (async function init() {
   render();
   try {
