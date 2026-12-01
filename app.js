@@ -235,7 +235,10 @@ function renderHome(p) {
 /* ④ 時間軸 */
 function renderTimeline(p) {
   const phs = photosOf(p.id), lgs = logsOf(p.id);
-  const pts = phs.filter(x => x.kind === '整株').map(x => ({ d: x.takenAt, a: anaOf(x) })).filter(x => x.a && (x.a.antlerCount >= 0 || x.a.shieldCount >= 0)).reverse();
+  // 營養葉：同一天整株照＋近照取數到最多的（整株照常被角度擋住數成 0）
+  const shDay = {};
+  phs.forEach(x => { const an = anaOf(x), k = x.takenAt.slice(0, 10); if (an && an.shieldCount >= 0) shDay[k] = Math.max(shDay[k] ?? -1, an.shieldCount); });
+  const pts = phs.filter(x => x.kind === '整株').map(x => { const an = anaOf(x); return { d: x.takenAt, a: an && Object.assign({}, an, { shieldCount: shDay[x.takenAt.slice(0, 10)] ?? -1 }) }; }).filter(x => x.a && (x.a.antlerCount >= 0 || x.a.shieldCount >= 0)).reverse();
   let chart = '';
   if (pts.length >= 2) {
     const W = 330, H = 90, mx = Math.max(4, ...pts.map(x => Math.max(x.a.antlerCount, x.a.shieldCount))) + 1;
