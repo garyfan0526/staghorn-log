@@ -16,11 +16,21 @@
 ## 架構
 | 檔案 | 用途 |
 |---|---|
-| `index.html` / `style.css` / `app.js` | 前端（GitHub Pages），雜誌風；總覽頁背景 `bg.jpg`（Gary 用 AI 生的溫室圖） |
+| `index.html` / `style.css` / `app.js` | 前端（GitHub Pages），田野筆記風（見下方「介面風格」）；總覽頁背景 `bg_v.jpg` |
+| `bg_v.jpg` | 總覽背景：Gary 用 AI 生的直式手繪線稿溫室圖（9:16），靠左對齊多露窗景 |
+| `bg.jpg` | 舊的寫實溫室圖，只留著當 `icon.png` 的來源 |
 | `apps-script/Code.gs` | 後端：Sheet 存資料、Drive 存照片、Gemini 分析、每小時重試排隊、天氣（Open-Meteo） |
 | `icon.png` | 加入主畫面的圖示（從 bg.jpg 裁的） |
 | `demo/` | 示範照片（不推上 GitHub） |
 | `_preview/` | 設計預覽圖（不推上 GitHub） |
+
+### 介面風格（2026-12-02 定稿）
+- 配色「苔與木」：米灰底 #ebe5dc、苔綠 #4a5631、葉綠 #7a8c45（鹿角葉）、木棕 #8a5f3c（營養葉）、琥珀 #c4842a
+- 田野筆記風：橫線筆記紙底、虛線卡片、卡片上貼紙膠帶、標籤像蓋章、標題下波浪線；膠帶和虛線用淺木色（`--tape`、`--dash`）
+- 字體：頁面大標題和總覽植物名用 Mochiy Pop One，其餘全部粉圓（Huninn）
+- 時間軸圖表：方格紙＋階梯線＋方形節點
+- 只有總覽頁放背景圖，其他頁不放
+- 選配色／風格時的預覽都在 `_preview/`（palettes、styles、fonts、wood 等 html）
 
 ### 資料（Google 試算表「鹿角蕨成長紀錄」）
 - **植物**：每盆一列，含照顧設定（施肥方式／肥料／間隔／停肥溫度、澆水提醒天數／自動調整、位置、寒流警告、天氣經緯度）

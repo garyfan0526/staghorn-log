@@ -244,11 +244,16 @@ function renderTimeline(p) {
     const W = 330, H = 90, mx = Math.max(4, ...pts.map(x => Math.max(x.a.antlerCount, x.a.shieldCount))) + 1;
     const t0 = new Date(pts[0].d), span = Math.max(1, new Date(pts[pts.length - 1].d) - t0);
     const X = d => 10 + (W - 20) * (new Date(d) - t0) / span, Y = v => H - 12 - (H - 26) * v / mx;
-    const line = (key, col) => { const q = pts.filter(x => x.a[key] >= 0); return q.length ? `<polyline points="${q.map(x => `${X(x.d)},${Y(x.a[key])}`).join(' ')}" fill="none" stroke="${col}" stroke-width="3"/>` + q.map(x => `<circle cx="${X(x.d)}" cy="${Y(x.a[key])}" r="3.5" fill="${col}"/>`).join('') : ''; };
+    // 田野筆記風：方格紙＋階梯線＋方形節點
+    const line = (key, col) => { const q = pts.filter(x => x.a[key] >= 0); if (!q.length) return '';
+      let d = `M${X(q[0].d)},${Y(q[0].a[key])}`; for (let k = 1; k < q.length; k++) d += ` H${X(q[k].d)} V${Y(q[k].a[key])}`;
+      return `<path d="${d}" fill="none" style="stroke:${col}" stroke-width="2.5"/>` + q.map(x => `<rect x="${X(x.d) - 4}" y="${Y(x.a[key]) - 4}" width="8" height="8" style="fill:var(--card);stroke:${col}" stroke-width="2"/>`).join(''); };
+    let grid = ''; for (let y = 8; y < H - 10; y += 12) grid += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" style="stroke:var(--dash)" stroke-width=".6" stroke-dasharray="2 3"/>`;
+    for (let x = 10; x < W; x += 24) grid += `<line x1="${x}" y1="0" x2="${x}" y2="${H - 10}" style="stroke:var(--dash)" stroke-width=".6" stroke-dasharray="2 3"/>`;
     const lastP = pts[pts.length - 1];
     chart = `<div class="card" style="padding:10px 12px 6px"><div class="lg2"><span>葉片數</span><span><span style="color:var(--leaf)">●</span> 鹿角葉　<span style="color:var(--brown)">●</span> 營養葉</span></div>
-      <div class="chart"><svg viewBox="0 0 ${W} ${H}"><line x1="0" y1="${H - 10}" x2="${W}" y2="${H - 10}" stroke="#e4dccb"/>${line('shieldCount', '#9a6b3f')}${line('antlerCount', '#5f8f4e')}
-      <g font-size="10" fill="#7a8079" font-family="Noto Serif TC"><text x="2" y="${H + 2}">${md(pts[0].d)}</text><text x="${W - 30}" y="${H + 2}">${md(lastP.d)}</text>
+      <div class="chart"><svg viewBox="0 0 ${W} ${H}">${grid}<line x1="0" y1="${H - 10}" x2="${W}" y2="${H - 10}" stroke="#857d72" stroke-width="1.2"/>${line('shieldCount', 'var(--brown)')}${line('antlerCount', 'var(--leaf)')}
+      <g font-size="10" fill="#857d72" font-family="Huninn"><text x="2" y="${H + 2}">${md(pts[0].d)}</text><text x="${W - 30}" y="${H + 2}">${md(lastP.d)}</text>
       ${lastP.a.antlerCount >= 0 ? `<text x="${X(lastP.d) - 8}" y="${Y(lastP.a.antlerCount) - 7}">${lastP.a.antlerCount}</text>` : ''}</g></svg></div></div>`;
   }
   const items = [...phs.map(x => ({ t: 'p', d: x.takenAt, o: x })), ...lgs.map(x => ({ t: 'l', d: x.date + 'T00:00', o: x }))]
@@ -328,10 +333,10 @@ function renderPhoto(p) {
 /* ⑥ 照顧 */
 const ICO = {
   澆水: ['#4f8db3', '#e3eef3', '<path d="M12 3c3 4 6 7 6 11a6 6 0 0 1-12 0c0-4 3-7 6-11z"/>'],
-  施肥: ['#c98a1b', '#fbf0d9', '<path d="M7 20h10M9 20V9h6v11M10 9V5h4v4"/>'],
-  噴水: ['#5f8f4e', '#e6efdc', '<path d="M8 8h6v12H8zM14 10h3M17 7v6M8 8V5h4"/><circle cx="19.5" cy="6" r=".8"/><circle cx="20.5" cy="10" r=".8"/>'],
-  移位置: ['#9a6b3f', '#f1e6d8', '<path d="M4 11l8-7 8 7M6 10v10h12V10"/><path d="M10 15h4M12 13v4"/>'],
-  溫度: ['#5f8f4e', '#e6efdc', '<path d="M14 14V5a2 2 0 0 0-4 0v9a4 4 0 1 0 4 0z"/>'],
+  施肥: ['#c4842a', '#f5ead6', '<path d="M7 20h10M9 20V9h6v11M10 9V5h4v4"/>'],
+  噴水: ['#7a8c45', '#e8ead8', '<path d="M8 8h6v12H8zM14 10h3M17 7v6M8 8V5h4"/><circle cx="19.5" cy="6" r=".8"/><circle cx="20.5" cy="10" r=".8"/>'],
+  移位置: ['#8a5f3c', '#f1e6d8', '<path d="M4 11l8-7 8 7M6 10v10h12V10"/><path d="M10 15h4M12 13v4"/>'],
+  溫度: ['#7a8c45', '#e8ead8', '<path d="M14 14V5a2 2 0 0 0-4 0v9a4 4 0 1 0 4 0z"/>'],
 };
 const icoSvg = (k, big) => `<svg viewBox="0 0 24 24" stroke="${ICO[k][0]}">${ICO[k][2]}</svg>`;
 function renderCare(p) {
@@ -489,7 +494,7 @@ function renderSettings(p) {
       <div class="it"><span class="k">寒流警告<small>最低溫低於</small></span>${stp('coldWarn', '°C', 0, 20)}</div>
       <div class="it"><span class="k">天氣地點</span><button class="mini" id="geo">${esc(p.lat ? (p.placeName || `${(+p.lat).toFixed(2)}, ${(+p.lon).toFixed(2)}`) : '臺北市')} ›</button></div>
     </div>
-    <div class="sec"><svg viewBox="0 0 24 24" stroke="#7a8079"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>這支手機</div>
+    <div class="sec"><svg viewBox="0 0 24 24" stroke="#857d72"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>這支手機</div>
     <div class="grp">
       <div class="it"><span class="k">我的名字</span><input type="text" id="sName" value="${esc(S.settings.name)}" placeholder="記錄是誰拍、誰澆水"></div>
       <div class="it"><span class="k">通關密碼</span><input type="password" id="sPass" value="${esc(S.settings.pass)}" placeholder="輸入密碼"></div>
