@@ -230,7 +230,49 @@ function renderHome(p) {
     const i = S.plants.indexOf(p); S.settings.plantId = S.plants[(i + 1) % S.plants.length].id; saveSettings();
     loadWeather(plant()).then(render); render();
   };
+  bgPan($('.home'));
 }
+
+/* 總覽背景：單指拖移、雙指縮放（像 iPhone 選桌布），位置存在這支手機 */
+const BG_IMG = { src: 'bg_v.jpg', w: 1116, h: 2000 }, LS_BG = 'staghorn.bgPos';
+function bgPan(el) {
+  if (!el) return;
+  let st = Object.assign({ fx: 0, fy: 0.5, z: 1 }, JSON.parse(localStorage.getItem(LS_BG) || '{}'));
+  let x, y, s;  // 目前位置（px）與縮放
+  const box = () => ({ w: el.clientWidth, h: el.clientHeight });
+  const base = () => { const b = box(); return Math.max(b.w / BG_IMG.w, b.h / BG_IMG.h); };
+  const clamp = () => { const b = box(), dw = BG_IMG.w * s, dh = BG_IMG.h * s;
+    x = Math.min(0, Math.max(b.w - dw, x)); y = Math.min(0, Math.max(b.h - dh, y)); };
+  const paint = () => { el.style.backgroundSize = `${BG_IMG.w * s}px ${BG_IMG.h * s}px`; el.style.backgroundPosition = `${x}px ${y}px`; };
+  const load = () => { const b = box(); s = base() * st.z; x = (b.w - BG_IMG.w * s) * st.fx; y = (b.h - BG_IMG.h * s) * st.fy; clamp(); paint(); };
+  const save = () => { const b = box(), ex = b.w - BG_IMG.w * s, ey = b.h - BG_IMG.h * s;
+    st = { fx: ex ? x / ex : 0, fy: ey ? y / ey : 0.5, z: s / base() }; localStorage.setItem(LS_BG, JSON.stringify(st)); };
+  load();
+  el.style.touchAction = 'none';
+  const pts = new Map(); let g = null;
+  const snap = () => { const v = [...pts.values()];
+    if (v.length === 1) g = { x0: x, y0: y, px: v[0].x, py: v[0].y };
+    else if (v.length >= 2) { const [a, c] = v, d = Math.hypot(a.x - c.x, a.y - c.y), mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2;
+      g = { x0: x, y0: y, s0: s, d0: d, mx, my }; }
+    else g = null; };
+  const local = e => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  el.addEventListener('pointerdown', e => { if (e.target.closest('button,select,a,input')) return; pts.set(e.pointerId, local(e)); el.setPointerCapture(e.pointerId); snap(); });
+  el.addEventListener('pointermove', e => { if (!pts.has(e.pointerId) || !g) return; pts.set(e.pointerId, local(e)); const v = [...pts.values()];
+    if (v.length === 1) { x = g.x0 + v[0].x - g.px; y = g.y0 + v[0].y - g.py; }
+    else { const [a, c] = v, d = Math.hypot(a.x - c.x, a.y - c.y), mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2;
+      s = Math.min(base() * 3, Math.max(base(), g.s0 * d / g.d0)); const k = s / g.s0;
+      x = mx - (g.mx - g.x0) * k; y = my - (g.my - g.y0) * k; }
+    clamp(); paint(); });
+  const up = e => { if (!pts.delete(e.pointerId)) return; snap(); if (!pts.size) save(); };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  // 連點兩下回到預設位置（只算單指、沒拖動的輕點）
+  let tap = null, lastTap = 0;
+  el.addEventListener('pointerdown', e => { if (e.target.closest('button,select,a,input')) return; tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; });
+  el.addEventListener('pointermove', e => { if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap = null; });
+  el.addEventListener('pointerup', e => { if (!tap || pts.size) { tap = null; return; } const t = Date.now(); const ok = t - tap.t < 250; tap = null; if (!ok) return;
+    if (t - lastTap < 320) { st = { fx: 0, fy: 0.5, z: 1 }; localStorage.removeItem(LS_BG); load(); lastTap = 0; } else lastTap = t; });
+}
+window.addEventListener('resize', () => { if (S.screen === 'home') render(); });
 
 /* ④ 時間軸 */
 function renderTimeline(p) {
