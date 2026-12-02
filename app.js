@@ -234,10 +234,10 @@ function renderHome(p) {
 }
 
 /* 總覽背景：單指拖移、雙指縮放（像 iPhone 選桌布），位置存在這支手機 */
-const BG_IMG = { src: 'bg_v.jpg', w: 1116, h: 2000 }, LS_BG = 'staghorn.bgPos';
+const BG_IMG = { src: 'bg_wide.jpg', w: 2000, h: 1116 }, BG_DEF = { fx: 0.5, fy: 0.2, z: 1.2 }, LS_BG = 'staghorn.bgPos2';
 function bgPan(el) {
   if (!el) return;
-  let st = Object.assign({ fx: 0, fy: 0.5, z: 1 }, JSON.parse(localStorage.getItem(LS_BG) || '{}'));
+  let st = Object.assign({}, BG_DEF, JSON.parse(localStorage.getItem(LS_BG) || '{}'));
   let x, y, s;  // 目前位置（px）與縮放
   const box = () => ({ w: el.clientWidth, h: el.clientHeight });
   const base = () => { const b = box(); return Math.max(b.w / BG_IMG.w, b.h / BG_IMG.h); };
@@ -270,7 +270,7 @@ function bgPan(el) {
   el.addEventListener('pointerdown', e => { if (e.target.closest('button,select,a,input')) return; tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; });
   el.addEventListener('pointermove', e => { if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap = null; });
   el.addEventListener('pointerup', e => { if (!tap || pts.size) { tap = null; return; } const t = Date.now(); const ok = t - tap.t < 250; tap = null; if (!ok) return;
-    if (t - lastTap < 320) { st = { fx: 0, fy: 0.5, z: 1 }; localStorage.removeItem(LS_BG); load(); lastTap = 0; } else lastTap = t; });
+    if (t - lastTap < 320) { st = Object.assign({}, BG_DEF); localStorage.removeItem(LS_BG); load(); lastTap = 0; } else lastTap = t; });
 }
 window.addEventListener('resize', () => { if (S.screen === 'home') render(); });
 

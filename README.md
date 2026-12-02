@@ -16,8 +16,8 @@
 ## 架構
 | 檔案 | 用途 |
 |---|---|
-| `index.html` / `style.css` / `app.js` | 前端（GitHub Pages），田野筆記風（見下方「介面風格」）；總覽頁背景 `bg_v.jpg` |
-| `bg_v.jpg` | 總覽背景：Gary 用 AI 生的直式手繪線稿溫室圖（9:16），靠左對齊多露窗景 |
+| `index.html` / `style.css` / `app.js` | 前端（GitHub Pages），田野筆記風（見下方「介面風格」）；總覽頁背景 `bg_wide.jpg` |
+| `bg_wide.jpg` | 總覽背景：Gary 用 AI 生的 16:9 手繪線稿溫室圖（2000×1116）。試過直式 9:16（拖不動）和正方形重生版（細節不到位），最後用這張 |
 | `bg.jpg` | 舊的寫實溫室圖，只留著當 `icon.png` 的來源 |
 | `apps-script/Code.gs` | 後端：Sheet 存資料、Drive 存照片、Gemini 分析、每小時重試排隊、天氣（Open-Meteo） |
 | `icon.png` | 加入主畫面的圖示（從 bg.jpg 裁的） |
@@ -30,7 +30,7 @@
 - 字體：頁面大標題和總覽植物名用 Mochiy Pop One，其餘全部粉圓（Huninn）
 - 時間軸圖表：方格紙＋階梯線＋方形節點
 - 只有總覽頁放背景圖，其他頁不放
-- 總覽背景可單指拖移、雙指縮放（最大 3 倍），連點兩下回預設；位置存在各手機的 localStorage `staghorn.bgPos`（`bgPan()`）。換背景圖時要一起改 `BG_IMG` 的尺寸
+- 總覽背景可單指拖移（左：窗外雪景／右：鹿角蕨牆／下：地板）、雙指縮放（最大 3 倍），預設放大 1.2 倍停在中間，連點兩下回預設；位置存在各手機的 localStorage `staghorn.bgPos2`（`bgPan()`）。換背景圖時要一起改 `BG_IMG` 的尺寸，和 style.css `.home` 的 url。圖高度只有 1116px，手機上略糊，之後可換放大版
 - 選配色／風格時做過的預覽已刪除
 
 ### 資料（Google 試算表「鹿角蕨成長紀錄」）

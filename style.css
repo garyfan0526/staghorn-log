@@ -40,7 +40,7 @@ html.standalone,html.standalone body{background:var(--bg)}
 .serif{font-family:var(--serif)}
 
 /* home（雜誌風） */
-.home{position:absolute;inset:0;background:#141a17 url(bg_v.jpg) 0% center/cover;display:flex;flex-direction:column;padding:calc(14px + var(--safe-t)) 16px 14px;overflow:hidden}
+.home{position:absolute;inset:0;background:#141a17 url(bg_wide.jpg) 50% 20%/cover;display:flex;flex-direction:column;padding:calc(14px + var(--safe-t)) 16px 14px;overflow:hidden}
 .home:before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(12,18,15,.4) 0%,rgba(12,18,15,0) 20%,rgba(12,18,15,.1) 40%,rgba(12,18,15,.82) 75%,rgba(12,18,15,.92) 100%);pointer-events:none}
 .home>*{position:relative}
 .home .top{display:flex;justify-content:flex-end}
