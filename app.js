@@ -195,9 +195,8 @@ function renderHome(p) {
   const anas = photosOf(p.id).map(ph => ({ ph, a: anaOf(ph) })).filter(x => x.a);   // 新到舊
   // 片數：取最近一次「數得出來」的照片（AI 數不清填 -1，就往前找；近照拍營養葉時也會數）
   const cnt = k => { const x = anas.find(x => x.a[k] >= 0); return x ? x.a[k] : null; };
-  // 營養葉不會突然消失，單張角度擋住常被數成 0 → 取最近兩週內數到的最大值
-  const shield = () => { const xs = anas.filter(x => x.a.shieldCount >= 0); if (!xs.length) return null;
-    const t0 = xs[0].ph.takenAt; return Math.max(...xs.filter(x => dayDiff(x.ph.takenAt, t0) <= 14).map(x => x.a.shieldCount)); };
+  // 營養葉：用最近一張數得出來的整株照；整株照都數不出來才用近照（近照常多數，2026-12-03 改）
+  const shield = () => { const x = anas.find(x => x.ph.kind === '整株' && x.a.shieldCount >= 0) || anas.find(x => x.a.shieldCount >= 0); return x ? x.a.shieldCount : null; };
   // 芽點：取最近一次看得清楚的判斷（近照優先，因為整株照常看不清楚芽點）
   const budOf = x => (x.a.items || []).find(i => i.k === '芽點');
   const clear = x => { const b = budOf(x); return b && !['看不清楚', '補拍近照'].includes(b.tag); };
@@ -277,26 +276,31 @@ window.addEventListener('resize', () => { if (S.screen === 'home') render(); });
 /* ④ 時間軸 */
 function renderTimeline(p) {
   const phs = photosOf(p.id), lgs = logsOf(p.id);
-  // 營養葉：同一天整株照＋近照取數到最多的（整株照常被角度擋住數成 0）
-  const shDay = {};
-  phs.forEach(x => { const an = anaOf(x), k = x.takenAt.slice(0, 10); if (an && an.shieldCount >= 0) shDay[k] = Math.max(shDay[k] ?? -1, an.shieldCount); });
-  const pts = phs.filter(x => x.kind === '整株').map(x => { const an = anaOf(x); return { d: x.takenAt, a: an && Object.assign({}, an, { shieldCount: shDay[x.takenAt.slice(0, 10)] ?? -1 }) }; }).filter(x => x.a && (x.a.antlerCount >= 0 || x.a.shieldCount >= 0)).reverse();
+  // 營養葉：用整株照自己的數字；整株照數不出來（-1）才用同一天最新一張近照的（不再取同一天最大值，近照常多數）
+  const budDay = {};
+  phs.forEach(x => { const an = anaOf(x), k = x.takenAt.slice(0, 10); if (x.kind === '芽點' && an && an.shieldCount >= 0 && budDay[k] == null) budDay[k] = an.shieldCount; });
+  const pts = phs.filter(x => x.kind === '整株').map(x => { const an = anaOf(x); return { d: x.takenAt, a: an && Object.assign({}, an, { shieldCount: an.shieldCount >= 0 ? an.shieldCount : budDay[x.takenAt.slice(0, 10)] ?? -1 }) }; }).filter(x => x.a && (x.a.antlerCount >= 0 || x.a.shieldCount >= 0)).reverse();
   let chart = '';
   if (pts.length >= 2) {
-    const W = 330, H = 90, mx = Math.max(4, ...pts.map(x => Math.max(x.a.antlerCount, x.a.shieldCount))) + 1;
+    // 左側整數刻度＋最右邊標最新值（2026-12-03 定稿 B 版）
+    const W = 330, H = 130, L = 24, R = 24, TOP = 20;
+    const raw = Math.max(4, ...pts.map(x => Math.max(x.a.antlerCount, x.a.shieldCount)));
+    const step = raw <= 6 ? 1 : raw <= 12 ? 2 : 5, mx = Math.ceil(raw / step) * step;
     const t0 = new Date(pts[0].d), span = Math.max(1, new Date(pts[pts.length - 1].d) - t0);
-    const X = d => 10 + (W - 20) * (new Date(d) - t0) / span, Y = v => H - 12 - (H - 26) * v / mx;
+    const X = d => L + (W - L - R) * (new Date(d) - t0) / span, Y = v => H - 12 - (H - 12 - TOP) * v / mx;
     // 田野筆記風：方格紙＋階梯線＋方形節點
     const line = (key, col) => { const q = pts.filter(x => x.a[key] >= 0); if (!q.length) return '';
       let d = `M${X(q[0].d)},${Y(q[0].a[key])}`; for (let k = 1; k < q.length; k++) d += ` H${X(q[k].d)} V${Y(q[k].a[key])}`;
       return `<path d="${d}" fill="none" style="stroke:${col}" stroke-width="2.5"/>` + q.map(x => `<rect x="${X(x.d) - 4}" y="${Y(x.a[key]) - 4}" width="8" height="8" style="fill:var(--card);stroke:${col}" stroke-width="2"/>`).join(''); };
-    let grid = ''; for (let y = 8; y < H - 10; y += 12) grid += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" style="stroke:var(--dash)" stroke-width=".6" stroke-dasharray="2 3"/>`;
-    for (let x = 10; x < W; x += 24) grid += `<line x1="${x}" y1="0" x2="${x}" y2="${H - 10}" style="stroke:var(--dash)" stroke-width=".6" stroke-dasharray="2 3"/>`;
+    let grid = '', axis = '';
+    for (let v = 0; v <= mx; v += step) { grid += `<line x1="${L}" y1="${Y(v)}" x2="${W - R}" y2="${Y(v)}" style="stroke:var(--dash)" stroke-width=".6" stroke-dasharray="2 3"/>`; axis += `<text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11">${v}</text>`; }
+    for (let x = L; x < W - R + 1; x += 24) grid += `<line x1="${x}" y1="${TOP - 4}" x2="${x}" y2="${H - 10}" style="stroke:var(--dash)" stroke-width=".6" stroke-dasharray="2 3"/>`;
     const lastP = pts[pts.length - 1];
+    const lastV = (key, col) => { const q = pts.filter(x => x.a[key] >= 0); if (!q.length) return ''; const x = q[q.length - 1];
+      return `<text x="${X(x.d) + 8}" y="${Y(x.a[key]) + 4.5}" style="fill:${col}" font-size="13" font-weight="700">${x.a[key]}</text>`; };
     chart = `<div class="card" style="padding:10px 12px 6px"><div class="lg2"><span>葉片數</span><span><span style="color:var(--leaf)">●</span> 鹿角葉　<span style="color:var(--brown)">●</span> 營養葉</span></div>
-      <div class="chart"><svg viewBox="0 0 ${W} ${H}">${grid}<line x1="0" y1="${H - 10}" x2="${W}" y2="${H - 10}" stroke="#857d72" stroke-width="1.2"/>${line('shieldCount', 'var(--brown)')}${line('antlerCount', 'var(--leaf)')}
-      <g font-size="10" fill="#857d72" font-family="Huninn"><text x="2" y="${H + 2}">${md(pts[0].d)}</text><text x="${W - 30}" y="${H + 2}">${md(lastP.d)}</text>
-      ${lastP.a.antlerCount >= 0 ? `<text x="${X(lastP.d) - 8}" y="${Y(lastP.a.antlerCount) - 7}">${lastP.a.antlerCount}</text>` : ''}</g></svg></div></div>`;
+      <div class="chart"><svg viewBox="0 0 ${W} ${H + 4}">${grid}<line x1="${L}" y1="${H - 10}" x2="${W - R}" y2="${H - 10}" stroke="#857d72" stroke-width="1.2"/>${line('shieldCount', 'var(--brown)')}${line('antlerCount', 'var(--leaf)')}
+      <g font-size="10" fill="#857d72" font-family="Huninn">${axis}${lastV('shieldCount', 'var(--brown)')}${lastV('antlerCount', 'var(--leaf)')}<text x="${L}" y="${H + 3}">${md(pts[0].d)}</text><text x="${W - R}" y="${H + 3}" text-anchor="end">${md(lastP.d)}</text></g></svg></div></div>`;
   }
   const items = [...phs.map(x => ({ t: 'p', d: x.takenAt, o: x })), ...lgs.map(x => ({ t: 'l', d: x.date + 'T00:00', o: x }))]
     .sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (a.t === 'p' ? -1 : 1));
@@ -453,7 +457,15 @@ function renderPhoto(p) {
   }
   const reanalyze = async () => {
     toast('<span class="spin"></span>AI 分析中…', 0);
-    try { const j = await Api.analyze(ph.id); toast(j.status === 'ok' ? '分析完成' : j.status === 'queued' ? 'AI 額度用完，已排隊' : '分析失敗'); } catch (e) { toast(e.message, 4000, true); }
+    const before = ph.analysis;
+    try { const j = await Api.analyze(ph.id); toast(j.status === 'ok' ? '分析完成' : j.status === 'queued' ? 'AI 額度用完，已排隊' : '分析失敗'); }
+    catch (e) {
+      if (!e.timeout) toast(e.message, 4000, true);
+      else {   // 逾時：後端可能其實跑完了（或那次請求在 Google 端沒跑起來），重抓一次看結果
+        const x = await refetchPhoto(ph.id);
+        toast(!x ? '等候逾時' : x.analysis && x.analysis !== before ? '分析完成' : x.status === 'queued' || x.status === 'new' ? '還沒分析好，每小時會自動重試，也可以再按重新分析' : '分析沒有完成，請再按一次重新分析', 5000, !(x && x.analysis && x.analysis !== before));
+      }
+    }
     render();
   };
   if ($('#re')) $('#re').onclick = reanalyze;
@@ -946,8 +958,19 @@ async function savePhoto({ kind, data, takenAt }) {
     toast({ ok: '分析完成', queued: 'AI 額度用完，已排隊，每小時自動重試', error: '照片已存，但分析失敗', none: '照片已存' }[j.status] || '照片已存', 3000);
     go('photo', { photoId: (j.photo || ph).id });
   } catch (e) {
-    toast(e.timeout ? '等太久了，照片可能已上傳，稍後重新整理看看' : e.message, 5000, true);
+    if (!e.timeout) return toast(e.message, 5000, true);
+    // 逾時：重抓一次，看照片到底有沒有存進去、分析好了沒
+    const x = await refetchPhoto(ph.id);
+    if (!x) return toast('上傳沒有成功，請再試一次', 5000, true);
+    toast(x.status === 'ok' ? '分析完成' : '照片已存，AI 還沒分析好，每小時會自動重試', 4000);
+    go('photo', { photoId: x.id });
   }
+}
+// 等候逾時後重新讀一次後端資料，回傳這張照片的最新狀態（讀不到就回 null）
+async function refetchPhoto(id) {
+  toast('<span class="spin"></span>等太久了，重新讀取中…', 0);
+  try { await Api.load(); } catch (e) { return null; }
+  return S.photos.find(x => x.id === id) || null;
 }
 async function hashStr(s) {
   const buf = new TextEncoder().encode(s);

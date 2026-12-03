@@ -166,7 +166,7 @@ const ACTIONS = {
 };
 
 /* ───────── 分析 ───────── */
-function analyzePhoto_(id, deadline) {
+function analyzePhoto_(id, deadline, opt) {   // opt.noSug：批次重跑時不產生設定建議
   const photos = readAll_(SH_PHOTO, PHOTO_COLS);
   const ph = photos.find(x => x.id === id);
   if (!ph) throw new Error('找不到照片');
@@ -178,6 +178,12 @@ function analyzePhoto_(id, deadline) {
   const wx = weather_(plant);
   const days = plant.startDate ? Math.floor((new Date(ph.takenAt) - new Date(plant.startDate)) / 864e5) : '';
   const prevA = prev && prev.analysis ? JSON.parse(prev.analysis) : null;
+  // 營養葉數前後脈絡：這張之前的照片（整株＋近照都算），新到舊最多 6 筆
+  const before = photos.filter(x => x.plantId === ph.plantId && x.id !== ph.id && x.status === 'ok' && x.analysis &&
+      (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
+    .sort((a, b) => a.takenAt < b.takenAt ? 1 : -1).slice(0, 6)
+    .map(x => { try { const a = JSON.parse(x.analysis); return a.shieldCount >= 0 ? `- ${x.takenAt.slice(0, 10)} ${x.kind === '芽點' ? '芽點近照' : '整株照'}：營養葉 ${a.shieldCount} 片` : ''; } catch (e) { return ''; } })
+    .filter(Boolean);
 
   const prompt = `你是鹿角蕨（Platycerium）的照護助理。請看照片判斷這盆植物的狀況，只回傳 JSON。
 
@@ -185,15 +191,20 @@ function analyzePhoto_(id, deadline) {
 這次照片：${ph.takenAt.slice(0, 10)}，${ph.kind === '芽點' ? '芽點近照' : '整株照'}（第 1 張圖）。
 ${prev ? `上一張同類照片：${prev.takenAt.slice(0, 10)}（第 2 張圖）。請比較兩張的變化。${prevA ? `上次的判斷：鹿角葉 ${prevA.antlerCount} 片、營養葉 ${prevA.shieldCount} 片；${prevA.summary}` : ''}` : '這是第一張同類照片，沒有可以比較的。'}
 
+最近幾次數到的營養葉（新到舊）：
+${before.join('\n') || '（沒有）'}
+
 近期照顧紀錄（新到舊）：
 ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n') || '（沒有）'}
 天氣：${wx || '（不明）'}
 目前設定：${plant.fertType || '液肥'}「${plant.fertName || ''}」每 ${plant.fertInterval || 30} 天，最低溫低於 ${plant.fertStopTemp || 15}°C 停肥；澆水提醒每 ${plant.waterRemind || 3} 天。
 
 判斷規則：
-- 營養葉（盾葉）是貼著板子或水苔、圓形或扇形的葉子；鹿角葉（孢子葉）是往外伸、會分岔的葉子。舊營養葉變褐色乾燥是正常的，濕爛發黑才是問題。
+- 營養葉（盾葉）是貼著板子或水苔、圓形或扇形的葉子；鹿角葉（孢子葉）是往外伸的長條形葉子，長大後才會分岔。舊營養葉變褐色乾燥是正常的，濕爛發黑才是問題。
 - 照片太暗、太糊、角度看不到的項目，tag 一律寫「看不清楚」，不要猜。病蟲害只有在照片清楚看到時才判定有問題。
-- antlerCount／shieldCount：照片裡數得出來就填（近照也一樣，看得到營養葉就數營養葉）；剛冒出來、還是綠色的小營養葉也要算進 shieldCount；真的數不清才填 -1。
+- antlerCount：從芽點往外伸出去的長條形綠葉都算鹿角葉，幼株還沒分岔的也算，每一片從基部算一次（不要用分岔數算）；數不清填 -1。
+- shieldCount 只算「綠色、還活著」的營養葉，剛冒出來的綠色小營養葉也算；褐色乾掉的舊營養葉、水苔、板子、標籤都不算。
+- 營養葉長得很慢，通常幾週才多一片。除非照片裡清楚看到一片之前沒有的新營養葉，否則 shieldCount 維持「最近幾次數到的營養葉」最新那一筆；不要因為近照拍得近、看起來比較大就多數。近照只拍到局部時，看不到的部分不代表沒了，數字也不要比最近一次少。真的完全看不到營養葉才填 -1。
 - 照片若是在拍營養葉，「新葉」那一項要寫出營養葉的狀況（例如「新營養葉約 2 公分，綠色」）。
 - items 固定五項，k 依序是：新葉、鹿角葉、葉色、芽點、病蟲害。v 是 15 字內的白話描述；tag 只能是：正常、成長、注意、看不清楚、無、補拍近照。
 - health：健康、注意、警告 三選一。
@@ -220,7 +231,7 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
     let newSug = null;
     withLock_(() => {
       upsert_(SH_PHOTO, PHOTO_COLS, ph);
-      if (sugOk_(sug.field, sug.to) && String(sug.to) !== String(plant[sug.field] || '')) {
+      if (!(opt && opt.noSug) && sugOk_(sug.field, sug.to) && String(sug.to) !== String(plant[sug.field] || '')) {
         newSug = { id: Utilities.getUuid(), plantId: ph.plantId, photoId: ph.id, createdAt: new Date().toISOString(),
           field: sug.field, from: plant[sug.field] || '', to: String(sug.to), reason: sug.reason || '', status: 'pending' };
         appendRow_(SH_SUG, SUG_COLS, newSug);
@@ -239,7 +250,7 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
 function reanalyzeAll() {
   const list = readAll_(SH_PHOTO, PHOTO_COLS).sort((a, b) => a.takenAt < b.takenAt ? -1 : 1);
   for (const ph of list) {
-    const r = analyzePhoto_(ph.id, Date.now() + 50000);
+    const r = analyzePhoto_(ph.id, Date.now() + 50000, { noSug: true });
     const a = r.photo && r.photo.analysis ? JSON.parse(r.photo.analysis) : {};
     Logger.log(`${ph.takenAt} ${ph.kind} → ${r.status}｜鹿角葉 ${a.antlerCount}、營養葉 ${a.shieldCount}｜${a.summary || r.photo.error}`);
     if (r.status === 'queued') { Logger.log('額度用完，先停'); break; }
