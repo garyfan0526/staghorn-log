@@ -300,10 +300,18 @@ function renderTimeline(p) {
   }
   const items = [...phs.map(x => ({ t: 'p', d: x.takenAt, o: x })), ...lgs.map(x => ({ t: 'l', d: x.date + 'T00:00', o: x }))]
     .sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (a.t === 'p' ? -1 : 1));
+  // 依月份收折：預設只展開最新的月份，點月份標題開合（只記在這次開 App 期間）
+  const months = [...new Set(items.map(it => it.d.slice(0, 7)))];
+  if (!S.tlOpen || S.tlOpen.pid !== p.id) S.tlOpen = { pid: p.id, set: new Set(months.slice(0, 1)) };
+  const mCnt = m => { const xs = items.filter(it => it.d.startsWith(m)); return [xs.filter(x => x.t === 'p').length, xs.filter(x => x.t === 'l').length]; };
   let html = '', mo = '';
   for (const it of items) {
-    const m = it.d.slice(0, 7);
-    if (m !== mo) { mo = m; html += `<div class="mo">${m.slice(0, 4)} 年 ${+m.slice(5)} 月</div>`; }
+    const m = it.d.slice(0, 7), open = S.tlOpen.set.has(m);
+    if (m !== mo) {
+      if (mo) html += '</div>';
+      mo = m; const [np, nl] = mCnt(m);
+      html += `<button class="mo${open ? ' on' : ''}" data-mo="${m}">${m.slice(0, 4)} 年 ${+m.slice(5)} 月<small>${np ? np + ' 張' : ''}${np && nl ? '・' : ''}${nl ? nl + ' 次照顧' : ''}</small><b>${open ? '▾' : '▸'}</b></button><div class="mg"${open ? '' : ' hidden'}>`;
+    }
     if (it.t === 'p') {
       const ph = it.o, a = anaOf(ph);
       const txt = a ? esc(a.summary) : ph.status === 'queued' || ph.status === 'new' ? '排隊分析中' : ph.status === 'error' ? '分析失敗' : '未分析';
@@ -313,9 +321,99 @@ function renderTimeline(p) {
       html += `<div class="ti ${l.type === '施肥' ? 'fert' : 'log'}"><div class="dt">${md(l.date)}</div><div class="ev">${esc(l.type)}${l.note ? '・' + esc(l.note) : ''}</div></div>`;
     }
   }
+  if (mo) html += '</div>';
+  // 縮時：整株、芽點近照各一個入口，該種照片 2 張以上才出現
+  const lapse = ['整株', '芽點'].map(k => [k, phs.filter(x => x.kind === k)]).filter(([, xs]) => xs.length >= 2)
+    .map(([k, xs]) => `<button class="lpb" data-lapse="${k}"><span class="st"><img src="${imgSrc(xs[xs.length - 1], 400)}" alt=""><img src="${imgSrc(xs[0], 400)}" alt=""><i>▶</i></span><span class="tx">${k === '芽點' ? '芽點近照' : '整株'}<small>${xs.length} 張</small></span></button>`).join('');
   $('#view').innerHTML = `<div class="pg"><div class="hd"><div class="t">時間軸</div><span class="s">${phs.length} 張照片・${lgs.length} 次照顧</span></div>
-    ${chart}${items.length ? `<div class="tl">${html}</div>` : `<div class="empty">還沒有紀錄</div>`}${SIG}</div>`;
+    ${lapse ? `<div class="card lpc">${lapse}</div>` : ''}${chart}${items.length ? `<div class="tl">${html}</div>` : `<div class="empty">還沒有紀錄</div>`}${SIG}</div>`;
   $('#view').querySelectorAll('[data-ph]').forEach(b => b.onclick = () => go('photo', { photoId: b.dataset.ph }));
+  $('#view').querySelectorAll('[data-lapse]').forEach(b => b.onclick = () => openLapse(p, b.dataset.lapse));
+  $('#view').querySelectorAll('[data-mo]').forEach(b => b.onclick = () => { const s = S.tlOpen.set, m = b.dataset.mo; s.has(m) ? s.delete(m) : s.add(m); renderTimeline(p); });
+}
+
+/* ④-1 縮時播放：同一種照片（整株／芽點近照）依日期淡入淡出，畫在 canvas 上（存影片＝錄這個 canvas，全部在手機上做） */
+// Drive 縮圖網址會轉址到 lh3，只有 lh3 有 CORS，canvas 才不會被「汙染」而不能錄影
+const lapseSrc = ph => ph.imageId ? `https://lh3.googleusercontent.com/d/${encodeURIComponent(ph.imageId)}=w900` : (ph.imageData || '');
+function openLapse(p, kind = '整株') {
+  const list = photosOf(p.id, kind).slice().reverse();   // 舊到新
+  const n = list.length, CW = 720, CH = 960, FADE = 0.35, HOLD = 1.5;
+  const SPEEDS = [0.5, 1, 2], BASE = 0.9;   // 1× ＝ 每張 0.9 秒
+  let sp = 1, t = 0, playing = true, raf = 0, last = 0, rec = null;
+  showOverlay(`<div class="lx">
+    <div class="ttl"><button class="xb" id="lxX">✕</button><div class="t">${kind === '芽點' ? '芽點近照' : '整株'}縮時</div><button class="spd" id="lxS">1×</button></div>
+    <div class="lxs"><canvas id="lxC" width="${CW}" height="${CH}"></canvas><div class="ld" id="lxL"><span class="spin"></span></div></div>
+    <div class="lxc"><button class="pp" id="lxP">❚❚</button><input type="range" id="lxR" min="0" max="${n - 1}" step="0.01" value="0"><span class="ct" id="lxN">1/${n}</span></div>
+    <button class="btn full sv" id="lxV">存成影片</button>
+  </div>`);
+  const cv = $('#lxC'), g = cv.getContext('2d');
+  const imgs = list.map(ph => new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = lapseSrc(ph); }));
+  const cover = im => { const s = Math.max(CW / im.width, CH / im.height), w = im.width * s, h = im.height * s; g.drawImage(im, (CW - w) / 2, (CH - h) / 2, w, h); };
+  const start = p.startDate || list[0].takenAt.slice(0, 10);
+  const label = ph => {
+    const d = dayDiff(start, ph.takenAt), x = 28, y = CH - 40;
+    g.font = '700 54px Huninn, sans-serif'; const w1 = g.measureText(md(ph.takenAt)).width;
+    g.font = '30px Huninn, sans-serif'; const w2 = g.measureText(`第 ${d} 天`).width;
+    g.fillStyle = 'rgba(20,26,23,.62)'; g.beginPath(); g.roundRect(x - 14, y - 96, Math.max(w1, w2) + 28, 114, 10); g.fill();
+    g.fillStyle = '#fff'; g.font = '700 54px Huninn, sans-serif'; g.fillText(md(ph.takenAt), x, y - 42);
+    g.font = '30px Huninn, sans-serif'; g.fillStyle = '#e8ead8'; g.fillText(`第 ${d} 天`, x, y);
+    g.font = '18px Huninn, sans-serif'; g.textAlign = 'right'; g.fillStyle = 'rgba(255,255,255,.7)'; g.fillText('Generated by Gary Fan', CW - 16, CH - 14); g.textAlign = 'left';
+  };
+  let pics = [];
+  const draw = () => {
+    const i = Math.min(n - 1, Math.floor(t)), f = t - i;
+    g.fillStyle = '#1a1d1b'; g.fillRect(0, 0, CW, CH);
+    if (pics[i]) cover(pics[i]);
+    let k = i;
+    if (i + 1 < n && f > 1 - FADE && pics[i + 1]) { const a = (f - (1 - FADE)) / FADE; g.globalAlpha = a; cover(pics[i + 1]); g.globalAlpha = 1; if (a > 0.5) k = i + 1; }
+    label(list[k]);
+    $('#lxR').value = Math.min(t, n - 1); $('#lxN').textContent = `${k + 1}/${n}`;
+  };
+  const end = n - 1 + HOLD;   // 最後一張多停一下
+  const tick = now => {
+    if (!$('#lxC')) return;   // 畫面關了
+    const dt = last ? (now - last) / 1000 : 0; last = now;
+    if (playing) {
+      t += dt * sp / BASE;
+      if (t >= end) { if (rec) { t = n - 1; draw(); rec.stop(); playing = false; } else t = 0; }
+    }
+    draw(); raf = requestAnimationFrame(tick);
+  };
+  const setPlay = v => { playing = v; $('#lxP').textContent = v ? '❚❚' : '▶'; };
+  Promise.all(imgs).then(async a => {
+    pics = a; if (document.fonts) await document.fonts.load('30px Huninn').catch(() => {});
+    if ($('#lxL')) $('#lxL').remove();
+    if (a.some(x => !x)) toast('有照片載入失敗', 3000, true);
+    raf = requestAnimationFrame(tick);
+  });
+  $('#lxX').onclick = () => { cancelAnimationFrame(raf); if (rec && rec.state === 'recording') { rec.onstop = null; rec.stop(); } closeOverlay(); };
+  $('#lxP').onclick = () => { if (rec) return; if (!playing && t >= n - 1) t = 0; setPlay(!playing); };
+  $('#lxS').onclick = () => { sp = SPEEDS[(SPEEDS.indexOf(sp) + 1) % SPEEDS.length]; $('#lxS').textContent = sp + '×'; };
+  $('#lxR').oninput = e => { if (rec) return; setPlay(false); t = +e.target.value; draw(); };
+  $('#lxV').onclick = () => {
+    if (rec) return;
+    let stream;
+    try { stream = cv.captureStream(30); } catch (e) { return toast('這支手機不能存影片', 4000, true); }
+    const mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+    if (!mime) return toast('這支手機不能存影片', 4000, true);
+    const chunks = [];
+    rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6e6 });
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      rec = null; $('#lxV').classList.remove('on');
+      const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+      file = new File(chunks, `${p.name || '鹿角蕨'}${kind === '芽點' ? '芽點' : ''}縮時_${today().replace(/-/g, '')}.${ext}`, { type: mime.split(';')[0] });
+      $('#lxV').textContent = '儲存影片';   // iPhone 分享選單一定要使用者點一下才能開，錄完改成再點一次
+    };
+    t = 0; setPlay(true); rec.start(); $('#lxV').innerHTML = '<span class="spin"></span>錄製中…'; $('#lxV').classList.add('on');
+  };
+  let file = null;
+  const save = async () => {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); } catch (e) { /* 取消分享 */ } }
+    else { const u = URL.createObjectURL(file), a = document.createElement('a'); a.href = u; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+  };
+  const recBtn = $('#lxV').onclick;
+  $('#lxV').onclick = () => file ? save() : recBtn();
 }
 
 /* ③ 分析結果 */
@@ -326,8 +424,12 @@ function renderPhoto(p) {
   const before = x => x.id !== ph.id && (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt));
   const pa = a && a.prevId && S.photos.find(x => x.id === a.prevId);
   const prev = (pa && before(pa) && pa) || photosOf(ph.plantId, ph.kind).find(before);
-  const cmp = prev
-    ? `<div class="cmp" id="cmp"><img src="${imgSrc(prev)}" alt=""><img class="r" src="${imgSrc(ph)}" alt=""><div class="ln"></div><div class="kn">⇆</div><span class="lb" style="left:10px">${md(prev.takenAt)}</span><span class="lb" style="right:10px">${md(ph.takenAt)}</span></div>`
+  // 滑桿左邊可改選別張（只影響這次查看，不改 AI 是跟哪張比的）
+  const others = photosOf(ph.plantId, ph.kind).filter(x => x.id !== ph.id);
+  const sel = S.cmpSel && S.cmpSel.ph === ph.id && others.find(x => x.id === S.cmpSel.id);
+  const left = sel || prev || null;
+  const cmp = left
+    ? `<div class="cmp" id="cmp"><img src="${imgSrc(left)}" alt=""><img class="r" src="${imgSrc(ph)}" alt=""><div class="ln"></div><div class="kn">⇆</div><button class="lb lbs" id="cmpSel" style="left:10px">${md(left.takenAt)} ▾</button><span class="lb" style="right:10px">${md(ph.takenAt)}</span></div>`
     : `<div class="cmp"><img src="${imgSrc(ph)}" alt=""><span class="lb" style="right:10px">${md(ph.takenAt)}</span></div>`;
   let body = '';
   if (a) {
@@ -345,8 +447,9 @@ function renderPhoto(p) {
   const c = $('#cmp');
   if (c) {
     const set = x => { const r = c.getBoundingClientRect(), pc = Math.max(0, Math.min(100, (x - r.left) / r.width * 100)); c.querySelector('.r').style.clipPath = `inset(0 0 0 ${pc}%)`; c.querySelector('.ln').style.left = c.querySelector('.kn').style.left = pc + '%'; };
-    c.onpointerdown = e => { c.setPointerCapture(e.pointerId); set(e.clientX); c.onpointermove = ev => set(ev.clientX); };
+    c.onpointerdown = e => { if (e.target.closest('button')) return; c.setPointerCapture(e.pointerId); set(e.clientX); c.onpointermove = ev => set(ev.clientX); };
     c.onpointerup = c.onpointercancel = () => { c.onpointermove = null; };
+    $('#cmpSel').onclick = () => pickPhoto(others, left.id, x => { S.cmpSel = { ph: ph.id, id: x.id }; render(); });
   }
   const reanalyze = async () => {
     toast('<span class="spin"></span>AI 分析中…', 0);
@@ -638,16 +741,23 @@ function ghostFor(pid, kind) {
   return list.find(x => x.id === sel) || list[0];
 }
 function pickGhost(kind, curId, cb) {
-  const p = plant(), list = photosOf(p.id, kind);
+  const p = plant();
+  pickPhoto(photosOf(p.id, kind), curId, g => { localStorage.setItem(ghostKey(p.id, kind), g.id); cb(g); });
+}
+// 選一張照片（疊圖對照、分析頁改選對照共用）；沒開全螢幕畫面時自己開 overlay
+function pickPhoto(list, curId, cb) {
+  const o = $('#overlay'), own = !o.classList.contains('show');
+  if (own) o.classList.add('show');
   const el = document.createElement('div');
   el.className = 'picker';
   el.innerHTML = `<div class="sheet"><h3>對照照片</h3><div class="gpick">${list.map(x => `<button data-id="${x.id}" class="${x.id === curId ? 'on' : ''}"><img src="${imgSrc(x, 300)}" alt=""><span>${md(x.takenAt)}</span></button>`).join('')}</div>
     <div class="row2"><button class="btn ghost" data-x>取消</button></div></div>`;
-  $('#overlay').appendChild(el);
+  o.appendChild(el);
+  const done = () => { el.remove(); if (own) closeOverlay(); };
   el.onclick = e => {
     const b = e.target.closest('[data-id]');
-    if (b) { localStorage.setItem(ghostKey(p.id, kind), b.dataset.id); cb(list.find(x => x.id === b.dataset.id)); el.remove(); }
-    else if (e.target === el || e.target.hasAttribute('data-x')) el.remove();
+    if (b) { done(); cb(list.find(x => x.id === b.dataset.id)); }
+    else if (e.target === el || e.target.hasAttribute('data-x')) done();
   };
 }
 let stream = null;
@@ -865,8 +975,11 @@ function demoData() {
         analysis: A('健康', '芽點近照：淺色絨毛，沒有發黑。', -1, -1, [['新葉', '看不出新葉', '看不清楚'], ['鹿角葉', '近照看不到全部', '看不清楚'], ['葉色', '基部綠色', '正常'], ['芽點', '淺色絨毛，沒有發黑', '正常'], ['病蟲害', '沒看到蟲', '正常']], '芽點狀態好，澆水時避免積水在芽點。') },
       { id: 'd3', plantId: pid, takenAt: '2026-11-30T15:20', kind: '整株', imageData: 'demo/now.jpg', by: 'Gary', status: 'ok',
         analysis: A('健康', '跟 11/22 比，鹿角葉稍微變長，芽點顏色正常。還沒看到營養葉冒出來。', 4, 0, [['新葉', '沒有新葉', '無'], ['鹿角葉', '4 片，最長那片變長', '成長'], ['葉色', '深綠，沒有黃化', '正常'], ['芽點', '淺色絨毛，沒有發黑', '正常'], ['病蟲害', '照片太暗，看不清楚', '補拍近照']], '最近 20–28°C，可以施一次花寶 2 號 8000 倍。下次白天拍，比較看得清楚芽點。') },
+      { id: 'd4', plantId: pid, takenAt: '2026-12-02T09:40', kind: '芽點', imageData: 'demo/bud.jpg', by: 'Gary', status: 'ok',
+        analysis: A('健康', '芽點近照：跟 11/25 差不多，沒有發黑。', -1, -1, [['新葉', '看不出新葉', '看不清楚'], ['鹿角葉', '近照看不到全部', '看不清楚'], ['葉色', '基部綠色', '正常'], ['芽點', '淺色絨毛，沒有發黑', '正常'], ['病蟲害', '沒看到蟲', '正常']], '芽點狀態穩定，維持目前澆水頻率。') },
     ],
     logs: [
+      { id: 'l4', plantId: pid, date: '2026-12-01', type: '澆水', note: '', by: '家人', createdAt: '2026-12-01T09:00' },
       { id: 'l1', plantId: pid, date: '2026-11-24', type: '其他', note: '拔起黑色網杯', by: 'Gary', createdAt: '2026-11-24T09:00' },
       { id: 'l2', plantId: pid, date: '2026-11-27', type: '澆水', note: '', by: '家人', createdAt: '2026-11-27T09:00' },
       { id: 'l3', plantId: pid, date: '2026-11-28', type: '施肥', note: '花寶 2 號・8000 倍', by: 'Gary', createdAt: '2026-11-28T09:00' },

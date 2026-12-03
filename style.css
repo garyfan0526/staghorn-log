@@ -275,3 +275,35 @@ html.standalone,html.standalone body{background:var(--bg)}
 #nav .shot{border-radius:50%;border:2px dashed var(--card);outline:2px solid var(--g)}
 .ti:before{border-radius:0;transform:rotate(45deg);width:10px;height:10px}
 .tl:before{background:transparent;border-left:2px dashed var(--dash)}
+/* 縮時播放 */
+.lx{position:absolute;inset:0;background:#1a1d1b;color:#fff;display:flex;flex-direction:column;padding:calc(10px + var(--safe-t)) 16px calc(16px + var(--safe-b))}
+.lx .ttl{display:flex;justify-content:space-between;align-items:center;height:44px}
+.lx .ttl .t{font-family:var(--pop);font-size:19px}
+.lx .spd{min-width:44px;height:32px;border-radius:16px;border:1px solid rgba(255,255,255,.45);color:#fff;font-size:14px;font-family:var(--serif)}
+.lx .lxs{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;margin:8px 0}
+.lx canvas{max-width:100%;max-height:100%;aspect-ratio:3/4;border-radius:6px;background:#111}
+.lx .ld{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.lx .lxc{display:flex;align-items:center;gap:12px;margin:4px 0 12px}
+.lx .pp{width:44px;height:44px;border-radius:50%;background:#faf7f2;color:var(--g);font-size:15px;flex:none}
+.lx input[type=range]{flex:1;accent-color:var(--amber)}
+.lx .ct{font-size:13px;color:#cfc8bc;min-width:34px;text-align:right;font-family:var(--serif)}
+.lx .sv{background:#faf7f2;color:var(--g)}
+.lx .sv.on{opacity:.7}
+/* 時間軸縮時入口：整株／芽點近照各一個 */
+.lpc{display:flex;padding:10px 6px;margin-bottom:12px}
+.lpb{flex:1;display:flex;align-items:center;gap:10px;padding:0 6px;text-align:left;min-width:0}
+.lpb+.lpb{border-left:1.5px dashed var(--dash)}
+.lpb .st{position:relative;display:flex;flex:none}
+.lpb img{width:42px;height:56px;object-fit:cover;border-radius:3px;border:2px solid var(--card);box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.lpb img+img{margin-left:-14px;transform:rotate(4deg)}
+.lpb i{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:rgba(250,247,242,.92);color:var(--g);font-style:normal;font-size:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.lpb .tx{white-space:nowrap;font-size:15px;font-weight:700;color:var(--g);letter-spacing:.04em;display:flex;flex-direction:column;gap:2px}
+.lpb small{font-size:12px;font-weight:400;color:var(--mute)}
+/* 時間軸月份收折 */
+button.mo{width:calc(100% + 22px);text-align:left}
+.mo small{font-family:var(--sans);font-weight:400;font-size:12px;color:var(--mute);letter-spacing:.04em;order:2}
+.mo:after{order:3}
+.mo b{order:4;font-size:16px;color:var(--g)}
+.mg[hidden]{display:none}
+/* 分析頁對照：左邊日期可改選 */
+.cmp .lbs{z-index:2;border:0}
