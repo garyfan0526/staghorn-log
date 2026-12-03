@@ -5,7 +5,7 @@
 ## 目前狀態（2026-11-30）
 - ✅ 已上線：**https://garyfan0526.github.io/staghorn-log/**（iPhone 用 Safari 開 →「分享 → 加入主畫面」→ 設定頁輸入通關密碼和名字）
 - ✅ 後端：Apps Script「鹿角蕨成長紀錄 API」，在 **beeckham03@gmail.com** 帳號（跟 GT7 同帳號）；試算表「鹿角蕨成長紀錄」、雲端硬碟「鹿角蕨照片」、每小時重試排程都已建立
-  - 部署網址 `AKfycbyZ2p5…/exec`（目前第 4 版），寫在 `app.js` 的 `DEFAULT_API_URL`
+  - 部署網址 `AKfycbyZ2p5…/exec`（目前第 5 版），寫在 `app.js` 的 `DEFAULT_API_URL`
   - Gemini 金鑰沿用 GT7 那 4 把（`GEMINI_API_KEY`～`_4`，2026-11-30 testKeys 全部有效），兩個 App 共用額度
 - ✅ 前端 7 個畫面本機示範模式實測過
 - ⏳ 手機實機（iPhone 相機疊圖、上傳＋AI 分析）待 Gary 實測
@@ -48,6 +48,8 @@
 - 存成影片：手機上直接錄播放用的 canvas（MediaRecorder，iPhone 錄 MP4），錄完按鈕變「儲存影片」再點一次才開分享選單（iPhone 規定分享要使用者點擊）。照片用 `lh3.googleusercontent.com/d/<id>` 讀（Drive 縮圖網址轉址那段沒有 CORS，canvas 會被鎖住不能錄）
 - 紀錄依月份收折：預設只展開最新月份，月份標題顯示張數／照顧次數，點標題開合（不存，重開 App 回預設）
 - 分析頁對照滑桿：點左上日期可改選跟哪張比，只影響這次查看，不改 AI 比較的那張
+- 分析頁「改種類」（v19）：拍照時切錯整株／芽點可改，改完自動重新分析；縮時、圖表、時間軸都照新種類（後端 `updatePhoto` 帶 `kind`，第 5 版）
+- 拍照時 iPhone 上方出現紅色錄影圖示是正常的：網頁相機是開即時影像（getUserMedia），按快門才從影像擷取一張，關掉拍照畫面圖示就消失
 
 ### 提醒怎麼算（前端 `waterInfo()`／`fertInfo()`，不靠 AI）
 - 澆水：距上次澆水滿「提醒天數」就提醒摸水苔；開「依紀錄自動調整」且有 3 次以上紀錄時，改用最近幾次的平均間隔；當天最高溫 ≥32°C 提早一天、≤16°C 延後一天（放室內不調）
