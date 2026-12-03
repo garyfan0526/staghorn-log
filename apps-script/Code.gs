@@ -111,8 +111,15 @@ const ACTIONS = {
   updatePhoto(req) {
     const ph = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.id === req.id);
     if (!ph) throw new Error('找不到照片');
-    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(req.takenAt || '')) throw new Error('日期格式不對');
-    ph.takenAt = req.takenAt;
+    // 改日期或改種類（整株／芽點），兩個都可以只帶一個
+    if (req.takenAt != null) {
+      if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(req.takenAt)) throw new Error('日期格式不對');
+      ph.takenAt = req.takenAt;
+    }
+    if (req.kind != null) {
+      if (!['整株', '芽點'].includes(req.kind)) throw new Error('種類不對');
+      ph.kind = req.kind;
+    }
     withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
     return { photo: ph };
   },

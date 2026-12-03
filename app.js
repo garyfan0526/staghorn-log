@@ -100,7 +100,7 @@ const Api = {
     return j;
   },
   async updatePhoto(ph) {
-    if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, takenAt: ph.takenAt }); if (j.photo) upsertLocal(S.photos, j.photo); }
+    if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, takenAt: ph.takenAt, kind: ph.kind }); if (j.photo) upsertLocal(S.photos, j.photo); }
     else { upsertLocal(S.photos, ph); this.persist(); }
   },
   async deletePhoto(id) {
@@ -442,7 +442,7 @@ function renderPhoto(p) {
   $('#view').innerHTML = `<div class="pg">
     <div class="hd"><div style="display:flex;align-items:center"><button class="back" id="back">‹</button><div><div class="t">${md(ph.takenAt)} 分析</div><div class="s">${prev ? `跟 ${md(prev.takenAt)} 比較` : ph.kind === '芽點' ? '芽點近照' : '整株'}${ph.by ? '・' + esc(ph.by) + ' 拍' : ''}</div></div></div>${a ? `<span class="pill ${healthCls(a.health)}">${esc(a.health)}</span>` : ''}</div>
     ${cmp}${body}
-    <div class="acts"><button class="btn ghost" id="cd">改日期</button>${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
+    <div class="acts"><button class="btn ghost" id="cd">改日期</button><button class="btn ghost" id="ck">改種類</button>${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
   $('#back').onclick = () => go('timeline');
   const c = $('#cmp');
   if (c) {
@@ -467,6 +467,21 @@ function renderPhoto(p) {
       if (!d || d === ph.takenAt.slice(0, 10)) return;
       ph.takenAt = d + ph.takenAt.slice(10);
       try { await Api.updatePhoto(ph); render(); if (Api.remote()) await reanalyze(); else toast('已改日期'); } catch (e) { toast(e.message, 4000, true); }
+    };
+  };
+  // 改種類（拍照時切錯整株／芽點）：改完重新分析，縮時、圖表、時間軸都照新種類
+  $('#ck').onclick = () => {
+    let k = ph.kind;
+    sheet(`<h3>改種類</h3>
+      <div class="grp"><div class="it"><span class="k">種類</span><span class="sg" id="ckS">${['整株', '芽點'].map(o => `<button class="${o === k ? 'on' : ''}" data-v="${o}">${o === '芽點' ? '芽點近照' : o}</button>`).join('')}</span></div></div>
+      <div class="row2"><button class="btn ghost" data-close>取消</button><button class="btn" id="ckOk">儲存</button></div>`);
+    $('#ckS').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; k = b.dataset.v; $('#ckS').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+    $('#ckOk').onclick = async () => {
+      closeOverlay();
+      if (k === ph.kind) return;
+      const old = ph.kind; ph.kind = k;
+      try { await Api.updatePhoto(ph); render(); if (Api.remote()) await reanalyze(); else toast('已改種類'); }
+      catch (e) { ph.kind = old; toast(e.message, 4000, true); render(); }
     };
   };
   $('#del').onclick = async () => {
