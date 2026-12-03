@@ -68,6 +68,10 @@
 - 成長里程碑依植物「開始日期」自動標「現在」
 - 本機預覽：`?demo=1&screen=guide`
 
+## 掛板上的 QR Code
+- `manual.png`：養護手冊 PDF（`StaghornFern/Care_Manual`）轉成的圖片（250 dpi），網址 https://garyfan0526.github.io/staghorn-log/manual.png
+- QR Code 圖檔和 A4 列印檔在 `StaghornFern/QR_Code/`；改手冊後重新轉圖、用同檔名覆蓋 `manual.png` 推上去，QR Code 不用重印
+
 ## 從零部署（備查）
 1. script.google.com 新專案，貼上 `Code.gs`、`appsscript.json`；指令碼屬性加 `GEMINI_API_KEY`、`PASSCODE`
 2. 執行 `setup` 授權（建立 Sheet、Drive 資料夾「鹿角蕨照片」、每小時排程）；執行 `testKeys` 檢查金鑰
