@@ -103,6 +103,10 @@ const Api = {
     if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, takenAt: ph.takenAt, kind: ph.kind }); if (j.photo) upsertLocal(S.photos, j.photo); }
     else { upsertLocal(S.photos, ph); this.persist(); }
   },
+  async setCounts(ph, counts) {   // 手動修正片數，存在分析結果的 manual
+    if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, counts: Object.assign({}, counts, { by: S.settings.name || '' }) }); if (j.photo) upsertLocal(S.photos, j.photo); }
+    else { const a = anaRaw(ph) || {}; a.manual = Object.assign({}, counts, { by: S.settings.name || '' }); ph.analysis = JSON.stringify(a); upsertLocal(S.photos, ph); this.persist(); }
+  },
   async deletePhoto(id) {
     if (this.remote()) await this.post('deletePhoto', { id });
     S.photos = S.photos.filter(x => x.id !== id); if (!this.remote()) this.persist();
@@ -128,7 +132,9 @@ const plant = () => S.plants.find(p => p.id === S.settings.plantId) || S.plants[
 const photosOf = (pid, kind) => S.photos.filter(x => x.plantId === pid && (!kind || x.kind === kind)).sort((a, b) => a.takenAt < b.takenAt ? 1 : -1);
 const logsOf = pid => S.logs.filter(x => x.plantId === pid).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (a.createdAt < b.createdAt ? 1 : -1));
 const lastLog = (pid, type) => logsOf(pid).find(l => l.type === type);
-const anaOf = ph => { try { return ph && ph.analysis ? JSON.parse(ph.analysis) : null; } catch (e) { return null; } };
+const anaRaw = ph => { try { return ph && ph.analysis ? JSON.parse(ph.analysis) : null; } catch (e) { return null; } };
+// 手動修正的片數（manual）蓋過 AI 數的
+const anaOf = ph => { const a = anaRaw(ph); return a && a.manual ? Object.assign({}, a, a.manual) : a; };
 const imgSrc = (ph, w = 1200) => ph.imageId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(ph.imageId)}&sz=w${w}` : (ph.imageData || '');
 const latestAna = (pid, kind) => { const ph = photosOf(pid, kind).find(x => anaOf(x)); return ph ? { ph, a: anaOf(ph) } : null; };
 const healthCls = h => h === '警告' ? 'bad' : h === '注意' ? 'warn' : '';
@@ -193,10 +199,9 @@ function render() {
 function renderHome(p) {
   const lb = latestAna(p.id), any = lb && lb.a;
   const anas = photosOf(p.id).map(ph => ({ ph, a: anaOf(ph) })).filter(x => x.a);   // 新到舊
-  // 片數：取最近一次「數得出來」的照片（AI 數不清填 -1，就往前找；近照拍營養葉時也會數）
-  const cnt = k => { const x = anas.find(x => x.a[k] >= 0); return x ? x.a[k] : null; };
   // 營養葉：用最近一張數得出來的整株照；整株照都數不出來才用近照（近照常多數，2026-12-03 改）
-  const shield = () => { const x = anas.find(x => x.ph.kind === '整株' && x.a.shieldCount >= 0) || anas.find(x => x.a.shieldCount >= 0); return x ? x.a.shieldCount : null; };
+  // 鹿角葉也一樣用整株照（手動修正是改在整株照上，2026-12-03）
+  const whole = k => { const x = anas.find(x => x.ph.kind === '整株' && x.a[k] >= 0) || anas.find(x => x.a[k] >= 0); return x ? x.a[k] : null; };
   // 芽點：取最近一次看得清楚的判斷（近照優先，因為整株照常看不清楚芽點）
   const budOf = x => (x.a.items || []).find(i => i.k === '芽點');
   const clear = x => { const b = budOf(x); return b && !['看不清楚', '補拍近照'].includes(b.tag); };
@@ -210,14 +215,14 @@ function renderHome(p) {
   let ai = [lw, lc].filter(Boolean).sort((x, y) => x.ph.takenAt < y.ph.takenAt ? 1 : -1).map(x => `${md(x.ph.takenAt)}${x.ph.kind === '芽點' ? ' 近照' : ''}｜${esc(x.a.summary)}`).join('<br>');
   if (lastPh && (lastPh.status === 'queued' || lastPh.status === 'new')) ai = '最新照片排隊分析中';
   const num = v => v == null || v < 0 ? '—' : v;
-  const a = { antlerCount: cnt('antlerCount'), shieldCount: shield() };
+  const a = { antlerCount: whole('antlerCount'), shieldCount: whole('shieldCount') };
   $('#view').innerHTML = `<div class="home">
     <div class="top">${S.plants.length > 1 ? `<button class="psw" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
     <div class="fill"></div>
     <div>${any ? `<span class="pw ${healthCls(any.health)}">${esc(any.health)}</span>` : ''}
       <div class="t1">${esc(p.name)}</div>
       <div class="s1">${esc(p.cultivar)}${days != null ? `・第 ${days} 天` : ''}</div></div>
-    <div class="nums"><div><b>${a ? num(a.antlerCount) : '—'}</b><small>鹿角葉</small></div><div><b>${a ? num(a.shieldCount) : '—'}</b><small>營養葉</small></div><div><b>${bud ? esc(bud.tag) : '—'}</b><small>芽點</small></div></div>
+    <div class="nums">${lw ? `<button class="nb" data-ec><b>${num(a.antlerCount)}<i>✎</i></b><small>鹿角葉</small></button><button class="nb" data-ec><b>${num(a.shieldCount)}<i>✎</i></b><small>營養葉</small></button>` : `<div><b>${num(a.antlerCount)}</b><small>鹿角葉</small></div><div><b>${num(a.shieldCount)}</b><small>營養葉</small></div>`}<div><b>${bud ? esc(bud.tag) : '—'}</b><small>芽點</small></div></div>
     ${ai ? `<div class="aiw"><div class="ic">AI</div><p>${ai}</p></div>` : ''}
     <div class="chips">
       <button data-go2="care" class="${wi.due && wi.last ? 'hot' : ''}">澆水<b>${wi.since == null ? '—' : wi.since === 0 ? '今天' : wi.since + ' 天前'}</b></button>
@@ -225,6 +230,8 @@ function renderHome(p) {
       <button data-go2="care">氣溫<b>${w ? w.now + '°C' : '—'}</b></button>
     </div></div>`;
   $('#view').querySelectorAll('[data-go2]').forEach(b => b.onclick = () => go(b.dataset.go2));
+  // 點片數：手動修正最新一張整株照的片數（AI 之後以它為基準）
+  $('#view').querySelectorAll('[data-ec]').forEach(b => b.onclick = () => editCounts(lw.ph, a));
   if ($('#psw')) $('#psw').onclick = () => {
     const i = S.plants.indexOf(p); S.settings.plantId = S.plants[(i + 1) % S.plants.length].id; saveSettings();
     loadWeather(plant()).then(render); render();
@@ -991,6 +998,18 @@ function closeOverlay() { const o = $('#overlay'); o.classList.remove('show'); o
 function sheet(html) {
   showOverlay(`<div class="sheet-bg" id="shBg"><div class="sheet">${html}</div></div>`);
   $('#shBg').onclick = e => { if (e.target.id === 'shBg' || e.target.hasAttribute('data-close')) closeOverlay(); };
+}
+function editCounts(ph, cur) {
+  const v = { antlerCount: Math.max(0, cur.antlerCount ?? 0), shieldCount: Math.max(0, cur.shieldCount ?? 0) };
+  const row = (k, t) => `<div class="it"><span class="k">${t}</span><span class="stp"><button data-k="${k}" data-d="-1">−</button><b id="v_${k}">${v[k]}</b><button data-k="${k}" data-d="1">＋</button></span></div>`;
+  sheet(`<h3>修改片數</h3><div class="grp">${row('antlerCount', '鹿角葉')}${row('shieldCount', '營養葉')}</div>
+    <div class="row2"><button class="btn ghost" data-close>取消</button><button class="btn" id="lcOk">儲存</button></div>`);
+  document.querySelectorAll('.sheet .stp button').forEach(b => b.onclick = () => { const k = b.dataset.k; v[k] = Math.max(0, Math.min(30, v[k] + +b.dataset.d)); $('#v_' + k).textContent = v[k]; });
+  $('#lcOk').onclick = async () => {
+    closeOverlay();
+    if (v.antlerCount === cur.antlerCount && v.shieldCount === cur.shieldCount) return;
+    try { await Api.setCounts(ph, v); toast('已修改片數'); render(); } catch (e) { toast(e.message, 4000, true); }
+  };
 }
 let toastTm = null;
 function toast(html, ms = 2500, err = false) {

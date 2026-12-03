@@ -120,6 +120,14 @@ const ACTIONS = {
       if (!['整株', '芽點'].includes(req.kind)) throw new Error('種類不對');
       ph.kind = req.kind;
     }
+    // 手動修正片數：存在分析結果的 manual，AI 之後以它為基準
+    if (req.counts != null) {
+      const ok = n => Number.isInteger(n) && n >= 0 && n <= 30;
+      if (!ok(req.counts.antlerCount) || !ok(req.counts.shieldCount)) throw new Error('片數不對');
+      const a = ph.analysis ? JSON.parse(ph.analysis) : {};
+      a.manual = { antlerCount: req.counts.antlerCount, shieldCount: req.counts.shieldCount, by: String(req.counts.by || '').slice(0, 20), at: new Date().toISOString() };
+      ph.analysis = JSON.stringify(a);
+    }
     withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
     return { photo: ph };
   },
@@ -177,12 +185,15 @@ function analyzePhoto_(id, deadline, opt) {   // opt.noSug：批次重跑時不�
   const logs = readAll_(SH_LOG, LOG_COLS).filter(l => l.plantId === ph.plantId).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15);
   const wx = weather_(plant);
   const days = plant.startDate ? Math.floor((new Date(ph.takenAt) - new Date(plant.startDate)) / 864e5) : '';
-  const prevA = prev && prev.analysis ? JSON.parse(prev.analysis) : null;
-  // 營養葉數前後脈絡：這張之前的照片（整株＋近照都算），新到舊最多 6 筆
+  const eff = x => { try { const a = JSON.parse(x.analysis); return a.manual ? Object.assign({}, a, a.manual) : a; } catch (e) { return null; } };
+  const prevA = prev && prev.analysis ? eff(prev) : null;
+  const oldManual = (() => { try { return ph.analysis ? JSON.parse(ph.analysis).manual : null; } catch (e) { return null; } })();
+  // 葉片數前後脈絡：這張之前的照片（整株＋近照都算），新到舊最多 6 筆；手動修正過的標出來
   const before = photos.filter(x => x.plantId === ph.plantId && x.id !== ph.id && x.status === 'ok' && x.analysis &&
       (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
     .sort((a, b) => a.takenAt < b.takenAt ? 1 : -1).slice(0, 6)
-    .map(x => { try { const a = JSON.parse(x.analysis); return a.shieldCount >= 0 ? `- ${x.takenAt.slice(0, 10)} ${x.kind === '芽點' ? '芽點近照' : '整株照'}：營養葉 ${a.shieldCount} 片` : ''; } catch (e) { return ''; } })
+    .map(x => { const a = eff(x); if (!a) return ''; const n = (v, t) => v >= 0 ? `${t} ${v} 片` : `${t}數不清`;
+      return `- ${x.takenAt.slice(0, 10)} ${x.kind === '芽點' ? '芽點近照' : '整株照'}：${n(a.antlerCount, '鹿角葉')}、${n(a.shieldCount, '營養葉')}${a.manual ? '（主人親自數過，這筆是正確的）' : ''}`; })
     .filter(Boolean);
 
   const prompt = `你是鹿角蕨（Platycerium）的照護助理。請看照片判斷這盆植物的狀況，只回傳 JSON。
@@ -191,7 +202,7 @@ function analyzePhoto_(id, deadline, opt) {   // opt.noSug：批次重跑時不�
 這次照片：${ph.takenAt.slice(0, 10)}，${ph.kind === '芽點' ? '芽點近照' : '整株照'}（第 1 張圖）。
 ${prev ? `上一張同類照片：${prev.takenAt.slice(0, 10)}（第 2 張圖）。請比較兩張的變化。${prevA ? `上次的判斷：鹿角葉 ${prevA.antlerCount} 片、營養葉 ${prevA.shieldCount} 片；${prevA.summary}` : ''}` : '這是第一張同類照片，沒有可以比較的。'}
 
-最近幾次數到的營養葉（新到舊）：
+最近幾次的葉片數（新到舊）：
 ${before.join('\n') || '（沒有）'}
 
 近期照顧紀錄（新到舊）：
@@ -203,8 +214,9 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
 - 營養葉（盾葉）是貼著板子或水苔、圓形或扇形的葉子；鹿角葉（孢子葉）是往外伸的長條形葉子，長大後才會分岔。舊營養葉變褐色乾燥是正常的，濕爛發黑才是問題。
 - 照片太暗、太糊、角度看不到的項目，tag 一律寫「看不清楚」，不要猜。病蟲害只有在照片清楚看到時才判定有問題。
 - antlerCount：數照片裡看得到幾條各自伸出去的長條形綠葉，每一條算 1 片。幼株的鹿角葉常常好幾片一起從芽點長出來、根部擠在一起，看起來像同一片分開，其實是各自獨立的葉子，要分開數；只有同一條葉子在中段或末端分成兩三個尖（像鹿角）時，那條才算 1 片。數完再對照一次：照片裡看到幾個長條葉片的末端，數字通常就差不多是幾片。數不清填 -1。
+- 鹿角葉之間常互相疊住、擋住，照片看不到不代表沒了。「最近幾次的葉片數」裡標「主人親自數過」的是正確答案，以最近那一筆為基準：只有清楚看到芽點冒出一片新的鹿角葉才加，清楚看到有一片枯掉或掉了才減，否則 antlerCount 就填那個數字。
 - shieldCount 只算「綠色、還活著」的營養葉，剛冒出來的綠色小營養葉也算；褐色乾掉的舊營養葉、水苔、板子、標籤都不算。
-- 營養葉長得很慢，通常幾週才多一片。除非照片裡清楚看到一片之前沒有的新營養葉，否則 shieldCount 維持「最近幾次數到的營養葉」最新那一筆；不要因為近照拍得近、看起來比較大就多數。近照只拍到局部時，看不到的部分不代表沒了，數字也不要比最近一次少。真的完全看不到營養葉才填 -1。
+- 營養葉長得很慢，通常幾週才多一片。除非照片裡清楚看到一片之前沒有的新營養葉，否則 shieldCount 維持「最近幾次的葉片數」裡最新那一筆的營養葉（有「主人親自數過」的以那筆為準）；不要因為近照拍得近、看起來比較大就多數。近照只拍到局部時，看不到的部分不代表沒了，數字也不要比最近一次少。真的完全看不到營養葉才填 -1。
 - 照片若是在拍營養葉，「新葉」那一項要寫出營養葉的狀況（例如「新營養葉約 2 公分，綠色」）。
 - items 固定五項，k 依序是：新葉、鹿角葉、葉色、芽點、病蟲害。v 是 15 字內的白話描述；tag 只能是：正常、成長、注意、看不清楚、無、補拍近照。
 - health：健康、注意、警告 三選一。
@@ -225,6 +237,7 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
   try {
     const out = gemini_(parts, schema, deadline);
     out.prevId = prev ? prev.id : '';
+    if (oldManual) out.manual = oldManual;   // 重新分析不蓋掉手動修正
     const sug = out.suggestion || {};
     delete out.suggestion;
     ph.status = 'ok'; ph.analysis = JSON.stringify(out); ph.error = '';

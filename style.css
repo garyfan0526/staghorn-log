@@ -307,3 +307,8 @@ button.mo{width:calc(100% + 22px);text-align:left}
 .mg[hidden]{display:none}
 /* 分析頁對照：左邊日期可改選 */
 .cmp .lbs{z-index:2;border:0}
+
+.nums .nb{flex:1;text-align:center;padding:10px 0;color:#fff;border-right:1px solid rgba(255,255,255,.2)}
+.nums .nb b{display:block;font-size:24px;font-family:var(--serif)}
+.nums .nb i{font-style:normal;font-size:12px;opacity:.7;margin-left:4px;vertical-align:4px}
+.nums .nb small{font-size:11px;opacity:.8;letter-spacing:.14em}
