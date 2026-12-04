@@ -241,10 +241,10 @@ html.standalone,html.standalone body{background:var(--bg)}
 .faq summary:after{content:"＋";color:var(--g);font-weight:400}
 .faq details[open] summary:after{content:"－"}
 .faq details p{font-size:14px;line-height:1.65;padding:0 0 12px;color:#3f463f;font-family:var(--serif)}
-.miles{position:relative;padding-left:22px}
-.miles:before{content:"";position:absolute;left:7px;top:6px;bottom:6px;width:2px;background:var(--line)}
+.miles{position:relative;padding-left:30px}
+.miles:before{content:"";position:absolute;left:10px;top:6px;bottom:6px;width:2px;background:var(--line)}
 .miles div{position:relative;margin-bottom:12px}
-.miles div:before{content:"";position:absolute;left:-20px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--card);border:3px solid var(--dash)}
+.miles div:before{content:"";position:absolute;left:-28px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--card);border:3px solid var(--dash)}
 .miles div.done:before{border-color:var(--leaf);background:var(--leaf)}
 .miles div.now:before{border-color:var(--leaf);box-shadow:0 0 0 4px var(--leafbg)}
 .miles b{font-family:var(--serif);font-size:15px;color:var(--g)}
@@ -312,3 +312,8 @@ button.mo{width:calc(100% + 22px);text-align:left}
 .nums .nb b{display:block;font-size:24px;font-family:var(--serif)}
 .nums .nb i{font-style:normal;font-size:12px;opacity:.7;margin-left:4px;vertical-align:4px}
 .nums .nb small{font-size:11px;opacity:.8;letter-spacing:.14em}
+
+/* 養護手冊主題頁籤（v29） */
+.gtabs{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin:0 0 10px}
+.gtabs button{font-size:14px;padding:7px 0;text-align:center}
+.gbody>.sec:first-child{margin-top:4px}

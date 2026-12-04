@@ -622,38 +622,34 @@ const GUIDE = {
     [12, 24, '1–2 年', '盾葉發育，慢慢看出株型；可能開始長側芽。'], [24, 48, '2–4 年', '可能長成比較茂密的成株，每株不一樣；評估併大板。']],
   refs: 'UF/IFAS・Wisconsin Horticulture・NC State Extension・高雄區農改場・鹿的手手 LDS²・微體溫室・松富園藝・晴花鹿苑',
 };
+const GTABS = ['重點', '擺放', '月曆', '澆水', '施肥', '水苔', '天氣', '問題'];
 function renderGuide(p) {
   const loc = S.guideLoc || (p.location === '室內' ? '室內' : '陽台');
+  const tab = S.guideTab || '重點';
   const months = p.startDate ? dayDiff(p.startDate, today()) / 30.44 : 0;
   const li = arr => arr.map(([k, v]) => `<li><span class="k">${k}</span><span class="v">${v}</span></li>`).join('');
   const box = arr => `<div class="card" style="padding:2px 14px"><ul class="fd glist">${li(arr)}</ul></div>`;
+  const body = {
+    重點: () => `<div class="gkeys">${GUIDE.keys.map(k => `<span>${k}</span>`).join('<i>×</i>')}</div>
+      <div class="sec">照顧四件事</div>${box(GUIDE.four)}`,
+    擺放: () => `<div class="sg gloc">${['陽台', '室內'].map(o => `<button class="${o === loc ? 'on' : ''}" data-v="${o}">${o}</button>`).join('')}</div>${box(GUIDE.place[loc])}`,
+    月曆: () => `${box(GUIDE.year)}<p class="gnote out">${GUIDE.yearNote}</p>`,
+    澆水: () => `<div class="card"><ol class="steps">${GUIDE.water.map(([k, v]) => `<li><b>${k}</b>${v}</li>`).join('')}</ol><p class="gnote">${GUIDE.waterNote}</p></div>`,
+    施肥: () => `${box(GUIDE.feed)}<p class="gnote out">${GUIDE.feedNote}</p>`,
+    水苔: () => box(GUIDE.moss),
+    天氣: () => box(GUIDE.weather),
+    問題: () => `<div class="faq">${GUIDE.faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>`,
+  }[tab]();
   $('#view').innerHTML = `<div class="pg guide">
     <div class="hd"><div style="display:flex;align-items:center"><button class="back" id="back">‹</button><div class="t">養護手冊</div></div></div>
-    <div class="gkeys">${GUIDE.keys.map(k => `<span>${k}</span>`).join('<i>×</i>')}</div>
-    <div class="sec">照顧四件事</div>
-    ${box(GUIDE.four)}
-    <div class="sec">擺放</div>
-    <div class="sg gloc">${['陽台', '室內'].map(o => `<button class="${o === loc ? 'on' : ''}" data-v="${o}">${o}</button>`).join('')}</div>
-    ${box(GUIDE.place[loc])}
-    <div class="sec">一年怎麼顧</div>
-    ${box(GUIDE.year)}
-    <p class="gnote out">${GUIDE.yearNote}</p>
-    <div class="sec"><svg viewBox="0 0 24 24" stroke="${ICO.澆水[0]}">${ICO.澆水[2]}</svg>澆水｜先摸水苔再決定</div>
-    <div class="card"><ol class="steps">${GUIDE.water.map(([k, v]) => `<li><b>${k}</b>${v}</li>`).join('')}</ol><p class="gnote">${GUIDE.waterNote}</p></div>
-    <div class="sec"><svg viewBox="0 0 24 24" stroke="${ICO.施肥[0]}">${ICO.施肥[2]}</svg>施肥｜均衡型水溶肥</div>
-    ${box(GUIDE.feed)}
-    <p class="gnote out">${GUIDE.feedNote}</p>
-    <div class="sec">水苔與換板</div>
-    ${box(GUIDE.moss)}
-    <div class="sec">天氣應變</div>
-    ${box(GUIDE.weather)}
-    <div class="sec">常見問題</div>
-    <div class="faq">${GUIDE.faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>
-    <div class="sec">成長里程碑</div>
-    <div class="miles">${GUIDE.miles.map(([a, b, t, d]) => `<div class="${months >= a && months < b ? 'now' : months >= b ? 'done' : ''}"><b>${t}</b><span>${p.startDate ? `至 ${addDays(p.startDate, Math.round(b * 30.44)).slice(0, 7).replace('-', '.')}` : ''}</span><p>${d}</p></div>`).join('')}</div>
+    <div class="sg gtabs">${GTABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
+    <div class="gbody">${body}</div>
+    ${tab === '問題' ? '' : `<div class="sec">成長里程碑</div>
+    <div class="miles">${GUIDE.miles.map(([a, b, t, d]) => `<div class="${months >= a && months < b ? 'now' : months >= b ? 'done' : ''}"><b>${t}</b><span>${p.startDate ? `至 ${addDays(p.startDate, Math.round(b * 30.44)).slice(0, 7).replace('-', '.')}` : ''}</span><p>${d}</p></div>`).join('')}</div>`}
     <p class="gref">參考：${GUIDE.refs}</p>
     ${SIG}</div>`;
   $('#back').onclick = () => go('care');
+  $('#view').querySelectorAll('.gtabs button').forEach(b => b.onclick = () => { S.guideTab = b.dataset.t; render(); $('#view').scrollTop = 0; });
   $('#view').querySelectorAll('.gloc button').forEach(b => b.onclick = () => { S.guideLoc = b.dataset.v; render(); });
 }
 
