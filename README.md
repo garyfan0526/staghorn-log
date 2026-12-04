@@ -84,6 +84,7 @@
 
 ## 掛板上的 QR Code
 - `manual.png`：養護手冊 PDF（`StaghornFern/Care_Manual`，5 頁：P.1 總覽＋P.2–5 細節）每頁 200 dpi 由上往下接成一張長圖（256 色，約 1.3 MB），網址 https://garyfan0526.github.io/staghorn-log/manual.png
+- App 內「照顧 → 養護手冊 ›」頁是 `app.js` 的 `GUIDE` 物件（v28 起對應 5 頁版手冊）；**改手冊時 `manual.html`、`GUIDE`、`manual.png` 三處要一起改**
 - 手冊原始檔在 `StaghornFern/Care_Manual/source/`（`manual.html`＋`base.css`＋`img/`），用 Chrome headless `--print-to-pdf` 輸出 PDF；舊版（ChatGPT 做的一頁版）放在 `Care_Manual/_old/`
 - QR Code 圖檔和 A4 列印檔在 `StaghornFern/QR_Code/`；改手冊後重新轉圖、用同檔名覆蓋 `manual.png` 推上去，QR Code 不用重印
 
