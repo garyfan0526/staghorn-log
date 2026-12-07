@@ -829,6 +829,67 @@ function pickPhoto(list, curId, cb) {
     else if (e.target === el || e.target.hasAttribute('data-x')) done();
   };
 }
+// 對照照片上標的板子外框（4 個角，0–1 比例座標），拍照、對位時畫成虛線
+const bdKey = 'staghorn.board';
+const bdAll = () => { try { return JSON.parse(localStorage.getItem(bdKey) || '{}'); } catch (e) { return {}; } };
+const bdOf = ph => ph ? bdAll()[ph.id] || null : null;
+const bdSave = (ph, pts) => { const m = bdAll(); if (pts) m[ph.id] = pts; else delete m[ph.id]; localStorage.setItem(bdKey, JSON.stringify(m)); };
+const bdSvg = pts => `<svg class="bd" viewBox="0 0 1 1" preserveAspectRatio="none">${pts ? `<polygon points="${pts.map(q => q.join(',')).join(' ')}" class="b1"/><polygon points="${pts.map(q => q.join(',')).join(' ')}" class="b2"/>` : ''}</svg>`;
+function markBoard(ph, cb) {
+  const o = $('#overlay');
+  const el = document.createElement('div');
+  el.className = 'bdmk';
+  // 固定長方形：存 4 個角，編輯時只用左上、右下兩點
+  const p0 = bdOf(ph) || [[.2, .15], [.8, .15], [.8, .85], [.2, .85]];
+  const R = { x1: Math.min(...p0.map(q => q[0])), y1: Math.min(...p0.map(q => q[1])), x2: Math.max(...p0.map(q => q[0])), y2: Math.max(...p0.map(q => q[1])) };
+  let pts;
+  const toPts = () => { pts = [[R.x1, R.y1], [R.x2, R.y1], [R.x2, R.y2], [R.x1, R.y2]]; };
+  toPts();
+  el.innerHTML = `<div class="ttl"><button class="skip" data-x>取消</button><div class="t">畫板子外框</div><button class="ok" data-ok>儲存</button></div>
+    <div class="stage" id="bdS"><img src="${imgSrc(ph)}" alt=""><div class="bdw"></div>${[0, 1, 2, 3].map(i => `<i class="hd" data-i="${i}"></i>`).join('')}</div>
+    <div class="bbar"><button class="gsel" data-clr>清除外框</button></div>`;
+  o.appendChild(el);
+  const S2 = el.querySelector('#bdS');
+  const W = Math.min(innerWidth, 480) - 32, maxH = innerHeight - 70 - 120;
+  const sw = Math.min(W, maxH * 3 / 4), sh = sw * 4 / 3;
+  Object.assign(S2.style, { width: sw + 'px', height: sh + 'px', left: (innerWidth - sw) / 2 + 'px', right: 'auto' });
+  const draw = () => {
+    toPts();
+    el.querySelector('.bdw').innerHTML = bdSvg(pts);
+    el.querySelectorAll('.hd').forEach(h => { const q = pts[h.dataset.i]; h.style.left = q[0] * 100 + '%'; h.style.top = q[1] * 100 + '%'; });
+  };
+  draw();
+  let drag = null;
+  S2.onpointerdown = e => {
+    const r = S2.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    let best = -1, bd = 1e9;
+    pts.forEach((q, i) => { const d = Math.hypot((q[0] - x) * r.width, (q[1] - y) * r.height); if (d < bd) { bd = d; best = i; } });
+    if (bd <= 44) drag = { i: best };
+    else if (x > R.x1 && x < R.x2 && y > R.y1 && y < R.y2) drag = { mv: { x, y, R: { ...R } } };
+    else return;
+    S2.setPointerCapture(e.pointerId);
+  };
+  const cl = v => Math.max(0, Math.min(1, v));
+  S2.onpointermove = e => {
+    if (!drag) return;
+    const r = S2.getBoundingClientRect(), x = cl((e.clientX - r.left) / r.width), y = cl((e.clientY - r.top) / r.height), m = .04;
+    if (drag.mv) {   // 拖框內：整個框平移
+      const o = drag.mv.R, w = o.x2 - o.x1, h = o.y2 - o.y1;
+      R.x1 = Math.max(0, Math.min(1 - w, o.x1 + x - drag.mv.x)); R.y1 = Math.max(0, Math.min(1 - h, o.y1 + y - drag.mv.y)); R.x2 = R.x1 + w; R.y2 = R.y1 + h;
+    } else {         // 拖角：對角固定，維持長方形
+      const i = drag.i;
+      if (i === 0 || i === 3) R.x1 = Math.min(x, R.x2 - m); else R.x2 = Math.max(x, R.x1 + m);
+      if (i === 0 || i === 1) R.y1 = Math.min(y, R.y2 - m); else R.y2 = Math.max(y, R.y1 + m);
+    }
+    draw();
+  };
+  S2.onpointerup = S2.onpointercancel = () => { drag = null; };
+  el.onclick = e => {
+    if (e.target.hasAttribute('data-x')) el.remove();
+    else if (e.target.hasAttribute('data-ok')) { bdSave(ph, pts.map(q => q.map(v => +v.toFixed(4)))); el.remove(); cb(); }
+    else if (e.target.hasAttribute('data-clr')) { bdSave(ph, null); el.remove(); cb(); }
+  };
+}
 let stream = null;
 function stopStream() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
 async function openCamera(kind = '整株') {
@@ -837,10 +898,10 @@ async function openCamera(kind = '整株') {
   const op = +(localStorage.getItem('staghorn.ghost') || 0.38);
   showOverlay(`<div class="cam">
     <video id="vid" playsinline autoplay muted></video>
-    <div class="frame" id="frm">${ghost ? `<img id="gh" src="${imgSrc(ghost)}" style="opacity:${op}" alt="">` : ''}</div>
+    <div class="frame" id="frm">${ghost ? `<img id="gh" src="${imgSrc(ghost)}" style="opacity:${op}" alt="">` : ''}<div id="bdw">${bdSvg(bdOf(ghost))}</div></div>
     <div class="tb"><button class="xb" id="cx">✕</button><div class="seg">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div><span style="width:38px"></span></div>
     <div class="bot">${ghost ? `<div class="sl"><button class="gsel" id="gsel">${md(ghost.takenAt)} ▾</button><input type="range" id="op" min="0" max="0.8" step="0.02" value="${op}"><span id="opv">${Math.round(op * 100)}%</span></div>` : ''}
-      <div class="btns"><button class="th" id="gth">${ghost ? `<img src="${imgSrc(ghost, 200)}" alt="">` : ''}</button><button class="sh" id="snap"><i></i></button><button class="gl" id="alb">相簿</button></div></div>
+      <div class="btns"><button class="th" id="gth">${ghost ? `<img src="${imgSrc(ghost, 200)}" alt="">` : ''}</button><button class="sh" id="snap"><i></i></button><div class="rg">${ghost ? `<button class="gl" id="bdb">框</button>` : ''}<button class="gl" id="alb">相簿</button></div></div></div>
   </div>`);
   const frm = $('#frm');
   const layout = () => {   // 3:4 取景框，置中、上下留給按鈕
@@ -854,8 +915,9 @@ async function openCamera(kind = '整株') {
   if ($('#op')) $('#op').oninput = e => { $('#gh').style.opacity = e.target.value; $('#opv').textContent = Math.round(e.target.value * 100) + '%'; localStorage.setItem('staghorn.ghost', e.target.value); };
   $('#alb').onclick = () => pickFile(kind);
   const choose = () => ghost && pickGhost(kind, ghost.id, g => {
-    ghost = g; $('#gh').src = imgSrc(g); $('#gth').innerHTML = `<img src="${imgSrc(g, 200)}" alt="">`; $('#gsel').textContent = md(g.takenAt) + ' ▾';
+    ghost = g; $('#gh').src = imgSrc(g); $('#gth').innerHTML = `<img src="${imgSrc(g, 200)}" alt="">`; $('#gsel').textContent = md(g.takenAt) + ' ▾'; $('#bdw').innerHTML = bdSvg(bdOf(g));
   });
+  if ($('#bdb')) $('#bdb').onclick = () => markBoard(ghost, () => { $('#bdw').innerHTML = bdSvg(bdOf(ghost)); });
   if ($('#gsel')) $('#gsel').onclick = choose;
   $('#gth').onclick = choose;
   try {
@@ -935,10 +997,10 @@ function openAlign(img, kind, takenAt) {
   const op = +(localStorage.getItem('staghorn.ghost') || 0.42);
   showOverlay(`<div class="al">
     <div class="ttl"><button class="skip" id="aSkip">跳過</button><div class="t">對位</div><button class="ok" id="aOk">完成</button></div>
-    <div class="stage" id="stg"><img class="nw" id="nw" src="${img.src}" alt=""><img class="gh" id="agh" src="${ghost ? imgSrc(ghost) : ''}" style="opacity:${ghost ? op : 0}" alt=""><div class="grid"></div><div class="crop"></div>
+    <div class="stage" id="stg"><img class="nw" id="nw" src="${img.src}" alt=""><img class="gh" id="agh" src="${ghost ? imgSrc(ghost) : ''}" style="opacity:${ghost ? op : 0}" alt=""><div class="grid"></div><div id="abdw">${bdSvg(bdOf(ghost))}</div><div class="crop"></div>
       <button class="rs" id="aRs"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></button></div>
     <div class="ctl">
-      <div class="sl"><button class="gsel lb" id="agsel">${ghost ? md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span></div>
+      <div class="sl"><button class="gsel lb" id="agsel">${ghost ? md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span><button class="gsel" id="abdb">框</button></div>
       <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.5" value="0"><span id="aRotv">0°</span></div>
       <div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
       <div class="typ">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>
@@ -969,12 +1031,14 @@ function openAlign(img, kind, takenAt) {
   stg.onwheel = e => { e.preventDefault(); T.s = Math.max(0.5, Math.min(5, T.s * (e.deltaY < 0 ? 1.05 : 0.95))); apply(); };
   $('#aRs').onclick = () => { Object.assign(T, { x: 0, y: 0, s: 1, r: 0 }); $('#aRot').value = 0; $('#aRotv').textContent = '0°'; apply(); };
   $('#aRot').oninput = e => { T.r = +e.target.value; $('#aRotv').textContent = (T.r > 0 ? '+' : '') + T.r + '°'; apply(); };
-  $('#agsel').onclick = () => ghost && pickGhost(kind, ghost.id, g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = md(g.takenAt) + ' ▾'; });
+  const bdRe = () => { $('#abdw').innerHTML = bdSvg(bdOf(ghost)); };
+  $('#agsel').onclick = () => ghost && pickGhost(kind, ghost.id, g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = md(g.takenAt) + ' ▾'; bdRe(); });
+  $('#abdb').onclick = () => ghost && markBoard(ghost, bdRe);
   $('#aOp').oninput = e => { $('#agh').style.opacity = ghost ? e.target.value : 0; $('#aOpv').textContent = Math.round(e.target.value * 100) + '%'; localStorage.setItem('staghorn.ghost', e.target.value); };
   document.querySelectorAll('.typ button').forEach(b => b.onclick = () => {
     kind = b.dataset.k; document.querySelectorAll('.typ button').forEach(x => x.classList.toggle('on', x === b));
     ghost = ghostOf(kind); $('#agh').src = ghost ? imgSrc(ghost) : ''; $('#agh').style.opacity = ghost ? $('#aOp').value : 0;
-    $('#agsel').textContent = ghost ? md(ghost.takenAt) + ' ▾' : '—';
+    $('#agsel').textContent = ghost ? md(ghost.takenAt) + ' ▾' : '—'; bdRe();
   });
   const out = t => {
     const c = document.createElement('canvas'); c.width = 1200; c.height = 1600;
