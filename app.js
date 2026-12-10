@@ -139,12 +139,14 @@ function upsertLocal(arr, o) { const i = arr.findIndex(x => x.id === o.id); if (
 
 /* ───────────────────────── 資料計算 ───────────────────────── */
 const plant = () => S.plants.find(p => p.id === S.settings.plantId) || S.plants[0];
-const photosOf = (pid, kind) => S.photos.filter(x => x.plantId === pid && (!kind || x.kind === kind)).sort((a, b) => a.takenAt < b.takenAt ? 1 : -1);
+// 指定種類時排除「不是鹿角蕨」的照片（疊影、縮時、比較、對位都不用它）；不指定種類＝時間軸全部列出
+const photosOf = (pid, kind) => S.photos.filter(x => x.plantId === pid && (!kind || (x.kind === kind && !notPlant(x)))).sort((a, b) => a.takenAt < b.takenAt ? 1 : -1);
+const notPlant = ph => { try { return !!(ph && ph.analysis && JSON.parse(ph.analysis).notPlant); } catch (e) { return false; } };
 const logsOf = pid => S.logs.filter(x => x.plantId === pid).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (a.createdAt < b.createdAt ? 1 : -1));
 const lastLog = (pid, type) => logsOf(pid).find(l => l.type === type);
 const anaRaw = ph => { try { return ph && ph.analysis ? JSON.parse(ph.analysis) : null; } catch (e) { return null; } };
 // 手動修正的片數（manual）蓋過 AI 數的
-const anaOf = ph => { const a = anaRaw(ph); return a && a.manual ? Object.assign({}, a, a.manual) : a; };
+const anaOf = ph => { const a = anaRaw(ph); if (!a || a.notPlant) return null; return a.manual ? Object.assign({}, a, a.manual) : a; };
 const imgSrc = (ph, w = 1200) => ph.imageId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(ph.imageId)}&sz=w${w}` : (ph.imageData || '');
 const latestAna = (pid, kind) => { const ph = photosOf(pid, kind).find(x => anaOf(x)); return ph ? { ph, a: anaOf(ph) } : null; };
 const healthCls = h => h === '警告' ? 'bad' : h === '注意' ? 'warn' : '';
@@ -219,7 +221,7 @@ function renderHome(p) {
   const bud = budX ? budOf(budX) : null;
   const days = p.startDate ? dayDiff(p.startDate, today()) : null;
   const w = S.wx[wxKey(p)], wi = waterInfo(p), fi = fertInfo(p);
-  const lastPh = photosOf(p.id)[0];
+  const lastPh = photosOf(p.id).find(x => !notPlant(x));
   // AI 摘要：最新一張整株＋最新一張近照（各一行）
   const lw = anas.find(x => x.ph.kind === '整株'), lc = anas.find(x => x.ph.kind === '芽點');
   let ai = [lw, lc].filter(Boolean).sort((x, y) => x.ph.takenAt < y.ph.takenAt ? 1 : -1).map(x => `${md(x.ph.takenAt)}${x.ph.kind === '芽點' ? ' 近照' : ''}｜${esc(x.a.summary)}`).join('<br>');
@@ -335,7 +337,7 @@ function renderTimeline(p) {
     }
     if (it.t === 'p') {
       const ph = it.o, a = anaOf(ph);
-      const txt = a ? esc(a.summary) : ph.status === 'queued' || ph.status === 'new' ? '排隊分析中' : ph.status === 'error' ? '分析失敗' : '未分析';
+      const txt = a ? esc(a.summary) : notPlant(ph) ? '這張照片裡沒有鹿角蕨' : ph.status === 'queued' || ph.status === 'new' ? '排隊分析中' : ph.status === 'error' ? '分析失敗' : '未分析';
       html += `<div class="ti"><div class="dt">${md(ph.takenAt)}${ph.kind === '芽點' ? '・芽點近照' : ''}</div><button class="bx" data-ph="${ph.id}"><img src="${imgSrc(ph, 200)}" loading="lazy" alt=""><p>${txt}${a ? `<br><span class="tag ${tagCls(a.health)}">${esc(a.health)}</span>` : ''}</p></button></div>`;
     } else {
       const l = it.o;
@@ -344,7 +346,7 @@ function renderTimeline(p) {
   }
   if (mo) html += '</div>';
   // 縮時：整株、芽點近照各一個入口，該種照片 2 張以上才出現
-  const lapse = ['整株', '芽點'].map(k => [k, phs.filter(x => x.kind === k)]).filter(([, xs]) => xs.length >= 2)
+  const lapse = ['整株', '芽點'].map(k => [k, photosOf(p.id, k)]).filter(([, xs]) => xs.length >= 2)
     .map(([k, xs]) => `<button class="lpb" data-lapse="${k}"><span class="st"><img src="${imgSrc(xs[xs.length - 1], 400)}" alt=""><img src="${imgSrc(xs[0], 400)}" alt=""><i>▶</i></span><span class="tx">${k === '芽點' ? '芽點近照' : '整株'}<small>${xs.length} 張</small></span></button>`).join('');
   $('#view').innerHTML = `<div class="pg"><div class="hd"><div class="t">時間軸</div><span class="s">${phs.length} 張照片・${lgs.length} 次照顧</span>${lapse ? `<button class="rea" id="rea">舊照片對位</button>` : ''}</div>
     ${lapse ? `<div class="card lpc">${lapse}</div>` : ''}${chart}${items.length ? `<div class="tl">${html}</div>` : `<div class="empty">還沒有紀錄</div>`}${SIG}</div>`;
@@ -458,7 +460,7 @@ function renderPhoto(p) {
     body = `<div class="card" style="padding:2px 14px"><ul class="fd">${(a.items || []).map(i => `<li><span class="k">${esc(i.k)}</span><span class="v">${esc(i.v)}</span><span class="tag ${tagCls(i.tag)}">${esc(i.tag)}</span></li>`).join('')}</ul></div>
       <div class="sug"><b>建議</b>${esc(a.advice)}</div>`;
   } else {
-    const msg = { queued: 'AI 額度用完，已排隊，每小時自動重試', new: '排隊分析中', error: '分析失敗：' + esc(ph.error || ''), none: '本機模式不能 AI 分析' }[ph.status] || '尚未分析';
+    const msg = notPlant(ph) ? '這張照片裡沒有鹿角蕨' : { queued: 'AI 額度用完，已排隊，每小時自動重試', new: '排隊分析中', error: '分析失敗：' + esc(ph.error || ''), none: '本機模式不能 AI 分析' }[ph.status] || '尚未分析';
     body = `<div class="stbar">${msg}</div>`;
   }
   $('#view').innerHTML = `<div class="pg">
@@ -1007,16 +1009,16 @@ const pxSrc = (ph, w) => ph.imageId ? `https://lh3.googleusercontent.com/d/${enc
 function loadCors(src) {
   return new Promise((ok, fail) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => fail(new Error('img')); i.src = src; });
 }
-function edgeMap(img, W, H) {   // 畫成 W×H（3:4、cover 置中）→ 灰階 → 梯度強度
+function edgeMap(img, W, H) {   // 畫成 W×H（3:4、cover 置中）→「板子＋水苔」棕色程度圖（避開花崗石牆、磚縫這種重複紋路）
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d', { willReadFrequently: true }), iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   const k = Math.max(W / iw, H / ih);
   x.drawImage(img, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k);
-  const d = x.getImageData(0, 0, W, H).data, g = new Float32Array(W * H), e = new Float32Array(W * H);
-  for (let i = 0; i < W * H; i++) g[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
-  for (let y = 1; y < H - 1; y++) for (let x2 = 1; x2 < W - 1; x2++) {
-    const i = y * W + x2;
-    e[i] = Math.abs(g[i + 1] - g[i - 1]) + Math.abs(g[i + W] - g[i - W]);
+  const d = x.getImageData(0, 0, W, H).data, e = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const sat = (mx - mn) / (mx + 1);
+    e[i] = r > g && g >= b * .85 && mx > 50 ? Math.min(1, Math.max(0, (r - b - 25) / 60)) * Math.min(1, sat / .3) : 0;
   }
   return e;
 }
@@ -1077,7 +1079,7 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
     <div class="stage" id="stg"><img class="nw" id="nw" src="${img.src}" alt=""><img class="gh" id="agh" src="${ghost ? imgSrc(ghost) : ''}" style="opacity:${ghost ? op : 0}" alt=""><div class="grid"></div><div id="abdw">${bdSvg(bdOf(ghost))}</div><div class="crop"></div>
       <button class="rs" id="aRs"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></button><button class="rs au" id="aAu">自動對位</button></div>
     <div class="ctl">
-      <div class="sl"><button class="gsel lb" id="agsel">${ghost ? md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span><button class="gsel" id="abdb">框</button></div>
+      <div class="sl"><button class="gsel lb" id="agsel">${ghost ? (opt ? '基準 ' : '') + md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span><button class="gsel" id="abdb">框</button></div>
       <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.5" value="0"><span id="aRotv">0°</span></div>
       ${opt ? `<div class="sl nx"><button class="gsel" id="aNext">跳過這張</button><span id="aProg">${opt.prog}</span></div>` : `<div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
       <div class="typ">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>`}
@@ -1121,7 +1123,8 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
   $('#aAu').onclick = runAuto;
   $('#aRot').oninput = e => { T.r = +e.target.value; $('#aRotv').textContent = (T.r > 0 ? '+' : '') + T.r + '°'; apply(); };
   const bdRe = () => { $('#abdw').innerHTML = bdSvg(bdOf(ghost)); };
-  $('#agsel').onclick = () => ghost && !opt && pickGhost(kind, ghost.id, g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = md(g.takenAt) + ' ▾'; bdRe(); runAuto(); });
+  const setRef = g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = (opt ? '基準 ' : '') + md(g.takenAt) + ' ▾'; bdRe(); runAuto(); };
+  $('#agsel').onclick = () => ghost && (opt ? opt.pickRef(setRef) : pickGhost(kind, ghost.id, setRef));
   $('#abdb').onclick = () => ghost && markBoard(ghost, bdRe);
   $('#aOp').oninput = e => { $('#agh').style.opacity = ghost ? e.target.value : 0; $('#aOpv').textContent = Math.round(e.target.value * 100) + '%'; localStorage.setItem('staghorn.ghost', e.target.value); };
   document.querySelectorAll('.typ button').forEach(b => b.onclick = () => {
@@ -1151,19 +1154,22 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
 
 /* 舊照片重新對位：每種照片以最新一張（用外框拍的）當基準，其他每張都直接對齊它，逐張確認 */
 // 對過或跳過的照片記在後端 aligned 欄（done／skip），所有手機共用，下次不再出現
+// 基準＝拍照疊影選的那張（預設最新一張），對位畫面左下「基準 ▾」可以改
 async function realignOld(p) {
-  const jobs = [];
-  ['整株', '芽點'].forEach(k => { const xs = photosOf(p.id, k); for (let i = 1; i < xs.length; i++) if (!xs[i].aligned) jobs.push([k, xs[0], xs[i]]); });
+  const ref = {}, jobs = [];
+  ['整株', '芽點'].forEach(k => { ref[k] = ghostFor(p.id, k); photosOf(p.id, k).forEach(x => { if (ref[k] && x.id !== ref[k].id && !x.aligned) jobs.push([k, x]); }); });
   if (!jobs.length) return toast('舊照片都對過了', 2500);
   let n = 0, msg = '';
   for (let j = 0; j < jobs.length; j++) {
-    const [k, ref, ph] = jobs[j];
+    const [k, ph] = jobs[j];
+    if (ph.id === ref[k].id) continue;
     toast(`${msg}<span class="spin"></span>讀取下一張…`, 0);
     let img;
     try { img = await loadCors(pxSrc(ph, 1200)); } catch (e) { toast('照片讀不到，跳過', 1500, true); continue; }
     toast(msg || '', msg ? 1500 : 1);
     const r = await new Promise(res => openAlign(img, k, ph.takenAt, {
-      ghost: ref, title: `${k === '芽點' ? '芽點' : '整株'} ${md(ph.takenAt)}`, prog: `${j + 1} / ${jobs.length}`,
+      ghost: ref[k], title: `${k === '芽點' ? '芽點' : '整株'} ${md(ph.takenAt)}`, prog: `${j + 1} / ${jobs.length}`,
+      pickRef: cb => pickPhoto(photosOf(p.id, k).filter(x => x.id !== ph.id), ref[k].id, g => { ref[k] = g; localStorage.setItem(ghostKey(p.id, k), g.id); cb(g); }),
       onDone: d => res({ d }), onStop: () => res({ stop: true }) }));
     if (r.stop) break;
     if (!r.d) { Api.markAligned(ph, 'skip').catch(() => {}); msg = `已跳過 ${md(ph.takenAt)}<br>`; continue; }

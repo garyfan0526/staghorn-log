@@ -200,7 +200,8 @@ function analyzePhoto_(id, deadline, opt) {   // opt.noSug：批次重跑時不�
   const ph = photos.find(x => x.id === id);
   if (!ph) throw new Error('找不到照片');
   const plant = readAll_(SH_PLANT, PLANT_COLS).find(x => x.id === ph.plantId) || {};
-  const prev = photos.filter(x => x.plantId === ph.plantId && x.kind === ph.kind && x.id !== ph.id &&
+  const np_ = x => { try { return !!JSON.parse(x.analysis).notPlant; } catch (e) { return false; } };   // 被判定不是鹿角蕨的照片不拿來比
+  const prev = photos.filter(x => x.plantId === ph.plantId && x.kind === ph.kind && x.id !== ph.id && !np_(x) &&
       (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
     .sort((a, b) => a.takenAt < b.takenAt ? 1 : -1)[0];
   const logs = readAll_(SH_LOG, LOG_COLS).filter(l => l.plantId === ph.plantId).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15);
@@ -210,7 +211,7 @@ function analyzePhoto_(id, deadline, opt) {   // opt.noSug：批次重跑時不�
   const prevA = prev && prev.analysis ? eff(prev) : null;
   const oldManual = (() => { try { return ph.analysis ? JSON.parse(ph.analysis).manual : null; } catch (e) { return null; } })();
   // 葉片數前後脈絡：這張之前的照片（整株＋近照都算），新到舊最多 6 筆；手動修正過的標出來
-  const before = photos.filter(x => x.plantId === ph.plantId && x.id !== ph.id && x.status === 'ok' && x.analysis &&
+  const before = photos.filter(x => x.plantId === ph.plantId && x.id !== ph.id && x.status === 'ok' && x.analysis && !np_(x) &&
       (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
     .sort((a, b) => a.takenAt < b.takenAt ? 1 : -1).slice(0, 6)
     .map(x => { const a = eff(x); if (!a) return ''; const n = (v, t) => v >= 0 ? `${t} ${v} 片` : `${t}數不清`;
@@ -232,6 +233,7 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
 目前設定：${plant.fertType || '液肥'}「${plant.fertName || ''}」每 ${plant.fertInterval || 30} 天，最低溫低於 ${plant.fertStopTemp || 15}°C 停肥；澆水提醒每 ${plant.waterRemind || 3} 天。
 
 判斷規則：
+- 第一步先確認第 1 張圖裡真的有鹿角蕨（整株照要看得到植物；芽點近照拍到水苔、芽點或營養葉也算）。如果不是（拍到別的東西、全黑、完全看不出植物），isPlant 填 false，其他欄位隨便填，不要依照前面的紀錄編答案。是鹿角蕨就填 true。
 - 營養葉（盾葉）是貼著板子或水苔、圓形或扇形的葉子；鹿角葉（孢子葉）是往外伸的長條形葉子，長大後才會分岔。舊營養葉變褐色乾燥是正常的，濕爛發黑才是問題。
 - 照片太暗、太糊、角度看不到的項目，tag 一律寫「看不清楚」，不要猜。病蟲害只有在照片清楚看到時才判定有問題。
 - antlerCount：數照片裡看得到幾條各自伸出去的長條形綠葉，每一條算 1 片。幼株的鹿角葉常常好幾片一起從芽點長出來、根部擠在一起，看起來像同一片分開，其實是各自獨立的葉子，要分開數；只有同一條葉子在中段或末端分成兩三個尖（像鹿角）時，那條才算 1 片。數完再對照一次：照片裡看到幾個長條葉片的末端，數字通常就差不多是幾片。數不清填 -1。
@@ -249,17 +251,19 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
   const parts = [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: imageB64_(ph.imageId) } }];
   if (prev && prev.imageId) { try { parts.push({ inline_data: { mime_type: 'image/jpeg', data: imageB64_(prev.imageId) } }); } catch (e) { /* 舊照片不見了就不比 */ } }
   const schema = { type: 'OBJECT', properties: {
-    health: { type: 'STRING' }, summary: { type: 'STRING' }, advice: { type: 'STRING' },
+    isPlant: { type: 'BOOLEAN' }, health: { type: 'STRING' }, summary: { type: 'STRING' }, advice: { type: 'STRING' },
     antlerCount: { type: 'INTEGER' }, shieldCount: { type: 'INTEGER' },
     items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { k: { type: 'STRING' }, v: { type: 'STRING' }, tag: { type: 'STRING' } }, required: ['k', 'v', 'tag'] } },
     suggestion: { type: 'OBJECT', properties: { field: { type: 'STRING' }, to: { type: 'INTEGER' }, reason: { type: 'STRING' } } },
-  }, required: ['health', 'summary', 'advice', 'antlerCount', 'shieldCount', 'items'] };
+  }, required: ['isPlant', 'health', 'summary', 'advice', 'antlerCount', 'shieldCount', 'items'] };
 
   try {
-    const out = gemini_(parts, schema, deadline);
-    out.prevId = prev ? prev.id : '';
+    let out = gemini_(parts, schema, deadline);
+    if (out.isPlant === false) out = { notPlant: true, summary: '這張照片裡沒有鹿角蕨' };   // 不列入比較、片數、疊影
+    delete out.isPlant;
+    out.prevId = prev && !out.notPlant ? prev.id : '';
     if (oldManual) out.manual = oldManual;   // 重新分析不蓋掉手動修正
-    const sug = out.suggestion || {};
+    const sug = (!out.notPlant && out.suggestion) || {};
     delete out.suggestion;
     ph.status = 'ok'; ph.analysis = JSON.stringify(out); ph.error = '';
     let newSug = null;
@@ -420,4 +424,36 @@ function withLock_(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/* ───────── 還原對位前的原始照片（在編輯器手動執行；先跑 checkRestore 看對應，再跑 restoreOriginals） ─────────
+   原始檔名＝上傳時間 yyyyMMdd-HHmmss（台北時間），跟照片的 createdAt 差幾秒；被換掉時檔名前面加了「對位前_」 */
+function restorePlan_() {
+  const folder = DriveApp.getFolderById(props().getProperty('FOLDER_ID'));
+  const olds = [], it = folder.getFiles();
+  while (it.hasNext()) {
+    const f = it.next(), m = f.getName().match(/^(?:對位前_)+(\d{8})-(\d{6})-/);
+    if (!m) continue;
+    const ts = Utilities.parseDate(m[1] + m[2], 'Asia/Taipei', 'yyyyMMddHHmmss').getTime();
+    olds.push({ f, ts });
+  }
+  return readAll_(SH_PHOTO, PHOTO_COLS).map(ph => {
+    const c = new Date(ph.createdAt).getTime();
+    const hit = olds.filter(o => o.ts <= c + 2000 && o.ts >= c - 20000).sort((a, b) => b.ts - a.ts)[0];
+    return { ph, f: hit ? hit.f : null };
+  });
+}
+function checkRestore() {
+  restorePlan_().forEach(({ ph, f }) => Logger.log(`${ph.takenAt} ${ph.kind} ${f ? '→ ' + f.getName() : '（沒換過）'}`));
+}
+function restoreOriginals() {
+  let n = 0;
+  restorePlan_().forEach(({ ph, f }) => {
+    if (!f) { if (ph.aligned) { ph.aligned = ''; withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph)); } return; }
+    ph.imageId = f.getId(); ph.aligned = '';
+    withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
+    f.setName(f.getName().replace(/^(?:對位前_)+/, ''));
+    n++;
+  });
+  Logger.log('還原 ' + n + ' 張');
 }
