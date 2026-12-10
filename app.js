@@ -1039,8 +1039,8 @@ function autoAlign(newImg, refImg, roi) {
   };
   let best = { s: 1, tx: 0, ty: 0, score: -2 };
   const L0 = lv[0];
-  for (let s = .75; s <= 1.34; s *= 1.03)
-    for (let dy = -16; dy <= 16; dy++) for (let dx = -12; dx <= 12; dx++) {
+  for (let s = .6; s <= 1.67; s *= 1.035)
+    for (let dy = -20; dy <= 20; dy++) for (let dx = -15; dx <= 15; dx++) {
       const sc = score(L0, s, dx / L0.W, dy / L0.H);
       if (sc > best.score) best = { s, tx: dx / L0.W, ty: dy / L0.H, score: sc };
     }
@@ -1074,7 +1074,7 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
     <div class="ctl">
       <div class="sl"><button class="gsel lb" id="agsel">${ghost ? md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span><button class="gsel" id="abdb">框</button></div>
       <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.5" value="0"><span id="aRotv">0°</span></div>
-      ${opt ? '' : `<div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
+      ${opt ? `<div class="sl nx"><button class="gsel" id="aNext">跳過這張</button><span id="aProg">${opt.prog}</span></div>` : `<div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
       <div class="typ">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>`}
     </div></div>`);
   const stg = $('#stg'), nw = $('#nw');
@@ -1137,30 +1137,31 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
   if (opt) {
     $('#aOk').onclick = () => { const same = !T.x && !T.y && T.s === 1 && !T.r; opt.onDone(same ? null : out(T)); };
     $('#aSkip').onclick = () => opt.onStop();
+    $('#aNext').onclick = () => opt.onDone(null);
     return;
   }
   $('#aOk').onclick = () => { const d = out(T), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
   $('#aSkip').onclick = () => { const d = out({ x: 0, y: 0, s: 1, r: 0 }), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
 }
 
-/* 舊照片重新對位：每種照片從最舊一張當基準，往後每張對齊前一張（已對好的），逐張確認 */
+/* 舊照片重新對位：每種照片以最新一張（用外框拍的）當基準，其他每張都直接對齊它，逐張確認 */
 async function realignOld(p) {
   const jobs = [];
-  ['整株', '芽點'].forEach(k => { const xs = photosOf(p.id, k).slice().reverse(); for (let i = 1; i < xs.length; i++) jobs.push([k, xs, i]); });
-  let n = 0, stop = false;
-  for (let j = 0; j < jobs.length && !stop; j++) {
-    const [k, xs, i] = jobs[j], ph = xs[i];
+  ['整株', '芽點'].forEach(k => { const xs = photosOf(p.id, k); for (let i = 1; i < xs.length; i++) jobs.push([k, xs[0], xs[i]]); });
+  let n = 0;
+  for (let j = 0; j < jobs.length; j++) {
+    const [k, ref, ph] = jobs[j];
     toast('<span class="spin"></span>讀取照片…', 0);
     let img;
     try { img = await loadCors(pxSrc(ph, 1200)); } catch (e) { toast('照片讀不到，跳過', 1500, true); continue; }
     toast('', 1);
     const r = await new Promise(res => openAlign(img, k, ph.takenAt, {
-      ghost: xs[i - 1], title: `${k === '芽點' ? '芽點' : '整株'} ${j + 1}/${jobs.length}`,
+      ghost: ref, title: `${k === '芽點' ? '芽點' : '整株'} ${md(ph.takenAt)}`, prog: `${j + 1} / ${jobs.length}`,
       onDone: d => res({ d }), onStop: () => res({ stop: true }) }));
-    if (r.stop) { stop = true; break; }
+    if (r.stop) break;
     if (!r.d) continue;
     toast('<span class="spin"></span>儲存中…', 0);
-    try { xs[i] = await Api.replaceImage(ph, r.d) || ph; n++; } catch (e) { toast(e.message, 4000, true); stop = true; }
+    try { await Api.replaceImage(ph, r.d); n++; } catch (e) { toast(e.message, 4000, true); break; }
   }
   closeOverlay();
   toast(n ? `已重新對位 ${n} 張` : '沒有改動', 2500);
