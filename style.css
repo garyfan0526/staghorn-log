@@ -338,3 +338,4 @@ button.mo{width:calc(100% + 22px);text-align:left}
 /* 自動對齊按鈕（v32） */
 .stage .rs.au{right:auto;left:10px;width:auto;padding:0 12px;border-radius:19px;font-size:13px;color:#fff;font-weight:700}
 .stage .rs.au.busy{opacity:.5;pointer-events:none}
+.hd .rea{margin-left:auto;font-size:13px;padding:5px 12px;border:1.5px solid var(--dash);border-radius:16px;color:inherit;background:none;align-self:center}

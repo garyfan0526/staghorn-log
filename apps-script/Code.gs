@@ -131,6 +131,17 @@ const ACTIONS = {
     withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
     return { photo: ph };
   },
+  // 舊照片重新對位：換成對好的圖，分析結果保留；舊檔改名留在資料夾不刪
+  replaceImage(req) {
+    const ph = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.id === req.id);
+    if (!ph || !req.data) throw new Error('找不到照片');
+    const old = ph.imageId;
+    ph.imageId = saveImage_(req.data, req.mime, req.imageHash || '');
+    ph.imageHash = String(req.imageHash || '');
+    withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
+    if (old) { try { const f = DriveApp.getFileById(old); f.setName('對位前_' + f.getName()); } catch (e) { /* 已不存在 */ } }
+    return { photo: ph };
+  },
   deletePhoto(req) {
     const ph = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.id === req.id);
     withLock_(() => deleteRow_(SH_PHOTO, req.id));

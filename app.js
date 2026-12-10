@@ -107,6 +107,11 @@ const Api = {
     if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, counts: Object.assign({}, counts, { by: S.settings.name || '' }) }); if (j.photo) upsertLocal(S.photos, j.photo); }
     else { const a = anaRaw(ph) || {}; a.manual = Object.assign({}, counts, { by: S.settings.name || '' }); ph.analysis = JSON.stringify(a); upsertLocal(S.photos, ph); this.persist(); }
   },
+  async replaceImage(ph, dataUrl) {   // 舊照片重新對位後換圖（分析結果保留）
+    const imageHash = await hashStr(dataUrl);
+    if (this.remote()) { const j = await this.post('replaceImage', { id: ph.id, data: dataUrl.split(',')[1], mime: 'image/jpeg', imageHash }, 60000); if (j.photo) upsertLocal(S.photos, j.photo); return j.photo; }
+    Object.assign(ph, { imageData: await shrink(dataUrl, 900), imageHash }); upsertLocal(S.photos, ph); this.persist(); return ph;
+  },
   async deletePhoto(id) {
     if (this.remote()) await this.post('deletePhoto', { id });
     S.photos = S.photos.filter(x => x.id !== id); if (!this.remote()) this.persist();
@@ -336,10 +341,11 @@ function renderTimeline(p) {
   // 縮時：整株、芽點近照各一個入口，該種照片 2 張以上才出現
   const lapse = ['整株', '芽點'].map(k => [k, phs.filter(x => x.kind === k)]).filter(([, xs]) => xs.length >= 2)
     .map(([k, xs]) => `<button class="lpb" data-lapse="${k}"><span class="st"><img src="${imgSrc(xs[xs.length - 1], 400)}" alt=""><img src="${imgSrc(xs[0], 400)}" alt=""><i>▶</i></span><span class="tx">${k === '芽點' ? '芽點近照' : '整株'}<small>${xs.length} 張</small></span></button>`).join('');
-  $('#view').innerHTML = `<div class="pg"><div class="hd"><div class="t">時間軸</div><span class="s">${phs.length} 張照片・${lgs.length} 次照顧</span></div>
+  $('#view').innerHTML = `<div class="pg"><div class="hd"><div class="t">時間軸</div><span class="s">${phs.length} 張照片・${lgs.length} 次照顧</span>${lapse ? `<button class="rea" id="rea">舊照片對位</button>` : ''}</div>
     ${lapse ? `<div class="card lpc">${lapse}</div>` : ''}${chart}${items.length ? `<div class="tl">${html}</div>` : `<div class="empty">還沒有紀錄</div>`}${SIG}</div>`;
   $('#view').querySelectorAll('[data-ph]').forEach(b => b.onclick = () => go('photo', { photoId: b.dataset.ph }));
   $('#view').querySelectorAll('[data-lapse]').forEach(b => b.onclick = () => openLapse(p, b.dataset.lapse));
+  if ($('#rea')) $('#rea').onclick = () => realignOld(p);
   $('#view').querySelectorAll('[data-mo]').forEach(b => b.onclick = () => { const s = S.tlOpen.set, m = b.dataset.mo; s.has(m) ? s.delete(m) : s.add(m); renderTimeline(p); });
 }
 
@@ -1056,20 +1062,20 @@ async function autoAlignTo(newImg, ghost) {
 }
 
 /* ⑤ 上傳照片後對位：拖移、雙指縮放、旋轉，疊上次照片比對 */
-function openAlign(img, kind, takenAt) {
+function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 { ghost, title, onDone(data|null), onStop }
   const p = plant();
   const ghostOf = k => ghostFor(p.id, k);
-  let ghost = ghostOf(kind);
+  let ghost = opt ? opt.ghost : ghostOf(kind);
   const op = +(localStorage.getItem('staghorn.ghost') || 0.42);
   showOverlay(`<div class="al">
-    <div class="ttl"><button class="skip" id="aSkip">跳過</button><div class="t">對位</div><button class="ok" id="aOk">完成</button></div>
+    <div class="ttl"><button class="skip" id="aSkip">${opt ? '結束' : '跳過'}</button><div class="t">${opt ? opt.title : '對位'}</div><button class="ok" id="aOk">完成</button></div>
     <div class="stage" id="stg"><img class="nw" id="nw" src="${img.src}" alt=""><img class="gh" id="agh" src="${ghost ? imgSrc(ghost) : ''}" style="opacity:${ghost ? op : 0}" alt=""><div class="grid"></div><div id="abdw">${bdSvg(bdOf(ghost))}</div><div class="crop"></div>
       <button class="rs" id="aRs"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></button><button class="rs au" id="aAu">自動對位</button></div>
     <div class="ctl">
       <div class="sl"><button class="gsel lb" id="agsel">${ghost ? md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span><button class="gsel" id="abdb">框</button></div>
       <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.5" value="0"><span id="aRotv">0°</span></div>
-      <div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
-      <div class="typ">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>
+      ${opt ? '' : `<div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
+      <div class="typ">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>`}
     </div></div>`);
   const stg = $('#stg'), nw = $('#nw');
   const W = Math.min(innerWidth, 480) - 32, maxH = innerHeight - 70 - 200;
@@ -1110,7 +1116,7 @@ function openAlign(img, kind, takenAt) {
   $('#aAu').onclick = runAuto;
   $('#aRot').oninput = e => { T.r = +e.target.value; $('#aRotv').textContent = (T.r > 0 ? '+' : '') + T.r + '°'; apply(); };
   const bdRe = () => { $('#abdw').innerHTML = bdSvg(bdOf(ghost)); };
-  $('#agsel').onclick = () => ghost && pickGhost(kind, ghost.id, g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = md(g.takenAt) + ' ▾'; bdRe(); runAuto(); });
+  $('#agsel').onclick = () => ghost && !opt && pickGhost(kind, ghost.id, g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = md(g.takenAt) + ' ▾'; bdRe(); runAuto(); });
   $('#abdb').onclick = () => ghost && markBoard(ghost, bdRe);
   $('#aOp').oninput = e => { $('#agh').style.opacity = ghost ? e.target.value : 0; $('#aOpv').textContent = Math.round(e.target.value * 100) + '%'; localStorage.setItem('staghorn.ghost', e.target.value); };
   document.querySelectorAll('.typ button').forEach(b => b.onclick = () => {
@@ -1128,8 +1134,37 @@ function openAlign(img, kind, takenAt) {
     return c.toDataURL('image/jpeg', 0.86);
   };
   const when = () => { const d = $('#aDate').value; return d ? (d === takenAt.slice(0, 10) ? takenAt : d + 'T12:00') : takenAt; };
+  if (opt) {
+    $('#aOk').onclick = () => { const same = !T.x && !T.y && T.s === 1 && !T.r; opt.onDone(same ? null : out(T)); };
+    $('#aSkip').onclick = () => opt.onStop();
+    return;
+  }
   $('#aOk').onclick = () => { const d = out(T), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
   $('#aSkip').onclick = () => { const d = out({ x: 0, y: 0, s: 1, r: 0 }), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
+}
+
+/* 舊照片重新對位：每種照片從最舊一張當基準，往後每張對齊前一張（已對好的），逐張確認 */
+async function realignOld(p) {
+  const jobs = [];
+  ['整株', '芽點'].forEach(k => { const xs = photosOf(p.id, k).slice().reverse(); for (let i = 1; i < xs.length; i++) jobs.push([k, xs, i]); });
+  let n = 0, stop = false;
+  for (let j = 0; j < jobs.length && !stop; j++) {
+    const [k, xs, i] = jobs[j], ph = xs[i];
+    toast('<span class="spin"></span>讀取照片…', 0);
+    let img;
+    try { img = await loadCors(pxSrc(ph, 1200)); } catch (e) { toast('照片讀不到，跳過', 1500, true); continue; }
+    toast('', 1);
+    const r = await new Promise(res => openAlign(img, k, ph.takenAt, {
+      ghost: xs[i - 1], title: `${k === '芽點' ? '芽點' : '整株'} ${j + 1}/${jobs.length}`,
+      onDone: d => res({ d }), onStop: () => res({ stop: true }) }));
+    if (r.stop) { stop = true; break; }
+    if (!r.d) continue;
+    toast('<span class="spin"></span>儲存中…', 0);
+    try { xs[i] = await Api.replaceImage(ph, r.d) || ph; n++; } catch (e) { toast(e.message, 4000, true); stop = true; }
+  }
+  closeOverlay();
+  toast(n ? `已重新對位 ${n} 張` : '沒有改動', 2500);
+  render();
 }
 
 /* 存照片＋AI 分析 */
