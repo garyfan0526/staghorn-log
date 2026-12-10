@@ -322,7 +322,7 @@ button.mo{width:calc(100% + 22px);text-align:left}
 .bd{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .bd polygon{fill:none;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .bd .b1{stroke:rgba(0,0,0,.55);stroke-width:4}
-.bd .b2{stroke:#fff;stroke-width:2;stroke-dasharray:8 6}
+.bd .b2{stroke:#ffe46b;stroke-width:2;stroke-dasharray:8 6}
 #bdw,#abdw,.bdw{position:absolute;inset:0;pointer-events:none}
 .bdmk{position:absolute;inset:0;z-index:30;background:#1a1d1b;color:#fff}
 .bdmk .ttl{position:absolute;top:calc(10px + var(--safe-t));left:16px;right:16px;display:flex;justify-content:space-between;align-items:center;height:40px}
