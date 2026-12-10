@@ -939,7 +939,8 @@ async function openCamera(kind = '整株') {
     c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, 1200, 1600);
     const data = c.toDataURL('image/jpeg', 0.86);
     stopStream(); closeOverlay();
-    savePhoto({ kind, data, takenAt: localISO() });
+    if (!ghost) return savePhoto({ kind, data, takenAt: localISO() });
+    openAlign(await loadImage(data), kind, localISO());   // 有對照照片：拍完自動對齊，再確認
   };
 }
 function pickFile(kind) {
@@ -989,6 +990,71 @@ function loadImage(src) {
   });
 }
 
+/* ⑥ 自動對齊：比對上次照片（板子外框附近）和新照片的邊緣，找出縮放＋平移
+   回傳 { s, tx, ty, score }：tx、ty 是取景框寬、高的比例，s 以框中心縮放；對位畫面 T = { x: tx*寬, y: ty*高, s } */
+const pxSrc = (ph, w) => ph.imageId ? `https://lh3.googleusercontent.com/d/${encodeURIComponent(ph.imageId)}=w${w}` : (ph.imageData || '');
+function loadCors(src) {
+  return new Promise((ok, fail) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => fail(new Error('img')); i.src = src; });
+}
+function edgeMap(img, W, H) {   // 畫成 W×H（3:4、cover 置中）→ 灰階 → 梯度強度
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true }), iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const k = Math.max(W / iw, H / ih);
+  x.drawImage(img, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k);
+  const d = x.getImageData(0, 0, W, H).data, g = new Float32Array(W * H), e = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) g[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+  for (let y = 1; y < H - 1; y++) for (let x2 = 1; x2 < W - 1; x2++) {
+    const i = y * W + x2;
+    e[i] = Math.abs(g[i + 1] - g[i - 1]) + Math.abs(g[i + W] - g[i - W]);
+  }
+  return e;
+}
+function autoAlign(newImg, refImg, roi) {
+  roi = roi || [.12, .1, .88, .9];   // [x1, y1, x2, y2]，0–1
+  const lv = [[48, 64], [96, 128], [192, 256]].map(([W, H]) => {
+    const R = edgeMap(refImg, W, H), N = edgeMap(newImg, W, H), idx = [];
+    for (let y = Math.max(1, Math.floor(roi[1] * H)); y < Math.min(H - 1, Math.ceil(roi[3] * H)); y++)
+      for (let x = Math.max(1, Math.floor(roi[0] * W)); x < Math.min(W - 1, Math.ceil(roi[2] * W)); x++) idx.push(y * W + x);
+    let m = 0; idx.forEach(i => m += R[i]); m /= idx.length;
+    let v = 0; const rv = new Float32Array(idx.length); idx.forEach((i, j) => { rv[j] = R[i] - m; v += rv[j] * rv[j]; });
+    return { W, H, N, idx, rv, rn: Math.sqrt(v) || 1 };
+  });
+  const score = (L, s, tx, ty) => {   // 新圖套用變換後，跟參考圖在 ROI 內的相關係數
+    const { W, H, N, idx, rv, rn } = L, cx = W / 2, cy = H / 2, ox = tx * W, oy = ty * H;
+    let sa = 0, saa = 0, sar = 0, n = idx.length;
+    for (let j = 0; j < n; j++) {
+      const i = idx[j], px = i % W, py = (i - px) / W;
+      const qx = Math.round((px - cx - ox) / s + cx), qy = Math.round((py - cy - oy) / s + cy);
+      const a = qx >= 0 && qy >= 0 && qx < W && qy < H ? N[qy * W + qx] : 0;
+      sa += a; saa += a * a; sar += a * rv[j];
+    }
+    const va = saa - sa * sa / n;
+    return va > 0 ? sar / (Math.sqrt(va) * rn) : -1;
+  };
+  let best = { s: 1, tx: 0, ty: 0, score: -2 };
+  const L0 = lv[0];
+  for (let s = .75; s <= 1.34; s *= 1.03)
+    for (let dy = -16; dy <= 16; dy++) for (let dx = -12; dx <= 12; dx++) {
+      const sc = score(L0, s, dx / L0.W, dy / L0.H);
+      if (sc > best.score) best = { s, tx: dx / L0.W, ty: dy / L0.H, score: sc };
+    }
+  [[lv[1], 1.012], [lv[2], 1.004]].forEach(([L, st]) => {
+    const b0 = { ...best }; best.score = -2;
+    for (let k = -3; k <= 3; k++) { const s = b0.s * Math.pow(st, k);
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+        const tx = b0.tx + dx / L.W, ty = b0.ty + dy / L.H, sc = score(L, s, tx, ty);
+        if (sc > best.score) best = { s, tx, ty, score: sc };
+      } }
+  });
+  return best;
+}
+async function autoAlignTo(newImg, ghost) {
+  const ref = await loadCors(pxSrc(ghost, 400));
+  const b = bdOf(ghost), roi = b && [Math.min(...b.map(q => q[0])), Math.min(...b.map(q => q[1])), Math.max(...b.map(q => q[0])), Math.max(...b.map(q => q[1]))];
+  const pad = r => [Math.max(0, r[0] - .06), Math.max(0, r[1] - .05), Math.min(1, r[2] + .06), Math.min(1, r[3] + .05)];
+  return autoAlign(newImg, ref, roi && pad(roi));
+}
+
 /* ⑤ 上傳照片後對位：拖移、雙指縮放、旋轉，疊上次照片比對 */
 function openAlign(img, kind, takenAt) {
   const p = plant();
@@ -998,7 +1064,7 @@ function openAlign(img, kind, takenAt) {
   showOverlay(`<div class="al">
     <div class="ttl"><button class="skip" id="aSkip">跳過</button><div class="t">對位</div><button class="ok" id="aOk">完成</button></div>
     <div class="stage" id="stg"><img class="nw" id="nw" src="${img.src}" alt=""><img class="gh" id="agh" src="${ghost ? imgSrc(ghost) : ''}" style="opacity:${ghost ? op : 0}" alt=""><div class="grid"></div><div id="abdw">${bdSvg(bdOf(ghost))}</div><div class="crop"></div>
-      <button class="rs" id="aRs"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></button></div>
+      <button class="rs" id="aRs"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></button><button class="rs au" id="aAu">自動對位</button></div>
     <div class="ctl">
       <div class="sl"><button class="gsel lb" id="agsel">${ghost ? md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span><button class="gsel" id="abdb">框</button></div>
       <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.5" value="0"><span id="aRotv">0°</span></div>
@@ -1030,16 +1096,29 @@ function openAlign(img, kind, takenAt) {
   stg.onpointerup = stg.onpointercancel = e => { pts.delete(e.pointerId); start = pts.size ? snap() : null; };
   stg.onwheel = e => { e.preventDefault(); T.s = Math.max(0.5, Math.min(5, T.s * (e.deltaY < 0 ? 1.05 : 0.95))); apply(); };
   $('#aRs').onclick = () => { Object.assign(T, { x: 0, y: 0, s: 1, r: 0 }); $('#aRot').value = 0; $('#aRotv').textContent = '0°'; apply(); };
+  const runAuto = async () => {
+    if (!ghost) return;
+    const b = $('#aAu'); b.classList.add('busy');
+    try {
+      await new Promise(r => setTimeout(r, 30));
+      const r = await autoAlignTo(img, ghost);
+      if (r.score < .2) toast('沒對到，請手動對位', 2500, true);
+      else { Object.assign(T, { x: r.tx * sw, y: r.ty * sh, s: r.s, r: 0 }); $('#aRot').value = 0; $('#aRotv').textContent = '0°'; apply(); }
+    } catch (e) { toast('沒對到，請手動對位', 2500, true); }
+    b.classList.remove('busy');
+  };
+  $('#aAu').onclick = runAuto;
   $('#aRot').oninput = e => { T.r = +e.target.value; $('#aRotv').textContent = (T.r > 0 ? '+' : '') + T.r + '°'; apply(); };
   const bdRe = () => { $('#abdw').innerHTML = bdSvg(bdOf(ghost)); };
-  $('#agsel').onclick = () => ghost && pickGhost(kind, ghost.id, g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = md(g.takenAt) + ' ▾'; bdRe(); });
+  $('#agsel').onclick = () => ghost && pickGhost(kind, ghost.id, g => { ghost = g; $('#agh').src = imgSrc(g); $('#agh').style.opacity = $('#aOp').value; $('#agsel').textContent = md(g.takenAt) + ' ▾'; bdRe(); runAuto(); });
   $('#abdb').onclick = () => ghost && markBoard(ghost, bdRe);
   $('#aOp').oninput = e => { $('#agh').style.opacity = ghost ? e.target.value : 0; $('#aOpv').textContent = Math.round(e.target.value * 100) + '%'; localStorage.setItem('staghorn.ghost', e.target.value); };
   document.querySelectorAll('.typ button').forEach(b => b.onclick = () => {
     kind = b.dataset.k; document.querySelectorAll('.typ button').forEach(x => x.classList.toggle('on', x === b));
     ghost = ghostOf(kind); $('#agh').src = ghost ? imgSrc(ghost) : ''; $('#agh').style.opacity = ghost ? $('#aOp').value : 0;
-    $('#agsel').textContent = ghost ? md(ghost.takenAt) + ' ▾' : '—'; bdRe();
+    $('#agsel').textContent = ghost ? md(ghost.takenAt) + ' ▾' : '—'; bdRe(); runAuto();
   });
+  runAuto();
   const out = t => {
     const c = document.createElement('canvas'); c.width = 1200; c.height = 1600;
     const x = c.getContext('2d'), k = 1200 / sw;
