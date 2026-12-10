@@ -13,7 +13,7 @@
 const SH_PLANT = '植物', SH_PHOTO = '照片', SH_LOG = '照顧', SH_SUG = '建議';
 const PLANT_COLS = ['id', 'name', 'cultivar', 'startDate', 'location', 'lat', 'lon', 'placeName',
   'fertType', 'fertName', 'fertInterval', 'fertStopTemp', 'coldWarn', 'waterRemind', 'waterAuto', 'createdAt'];
-const PHOTO_COLS = ['id', 'plantId', 'takenAt', 'kind', 'imageId', 'imageHash', 'by', 'status', 'analysis', 'error', 'createdAt'];
+const PHOTO_COLS = ['id', 'plantId', 'takenAt', 'kind', 'imageId', 'imageHash', 'by', 'status', 'analysis', 'error', 'createdAt', 'aligned'];
 const LOG_COLS = ['id', 'plantId', 'date', 'type', 'note', 'by', 'createdAt'];
 const SUG_COLS = ['id', 'plantId', 'photoId', 'createdAt', 'field', 'from', 'to', 'reason', 'status'];
 const DEFAULT_MODELS = 'gemini-2.5-flash,gemini-flash-lite-latest';
@@ -138,8 +138,18 @@ const ACTIONS = {
     const old = ph.imageId;
     ph.imageId = saveImage_(req.data, req.mime, req.imageHash || '');
     ph.imageHash = String(req.imageHash || '');
-    withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
+    ph.aligned = 'done';
+    withLock_(() => { ensureSheet_(ss_(), SH_PHOTO, PHOTO_COLS); upsert_(SH_PHOTO, PHOTO_COLS, ph); });
     if (old) { try { const f = DriveApp.getFileById(old); f.setName('對位前_' + f.getName()); } catch (e) { /* 已不存在 */ } }
+    return { photo: ph };
+  },
+  // 舊照片對位：跳過的也記下來（aligned：done＝對好、skip＝跳過），所有手機共用
+  markAligned(req) {
+    const ph = readAll_(SH_PHOTO, PHOTO_COLS).find(x => x.id === req.id);
+    if (!ph) throw new Error('找不到照片');
+    if (!['done', 'skip', ''].includes(req.aligned)) throw new Error('狀態不對');
+    ph.aligned = req.aligned;
+    withLock_(() => { ensureSheet_(ss_(), SH_PHOTO, PHOTO_COLS); upsert_(SH_PHOTO, PHOTO_COLS, ph); });
     return { photo: ph };
   },
   deletePhoto(req) {

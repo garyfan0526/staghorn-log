@@ -110,7 +110,12 @@ const Api = {
   async replaceImage(ph, dataUrl) {   // 舊照片重新對位後換圖（分析結果保留）
     const imageHash = await hashStr(dataUrl);
     if (this.remote()) { const j = await this.post('replaceImage', { id: ph.id, data: dataUrl.split(',')[1], mime: 'image/jpeg', imageHash }, 60000); if (j.photo) upsertLocal(S.photos, j.photo); return j.photo; }
-    Object.assign(ph, { imageData: await shrink(dataUrl, 900), imageHash }); upsertLocal(S.photos, ph); this.persist(); return ph;
+    Object.assign(ph, { imageData: await shrink(dataUrl, 900), imageHash, aligned: 'done' }); upsertLocal(S.photos, ph); this.persist(); return ph;
+  },
+  async markAligned(ph, aligned) {
+    ph.aligned = aligned;
+    if (this.remote()) { const j = await this.post('markAligned', { id: ph.id, aligned }); if (j.photo) upsertLocal(S.photos, j.photo); }
+    else { upsertLocal(S.photos, ph); this.persist(); }
   },
   async deletePhoto(id) {
     if (this.remote()) await this.post('deletePhoto', { id });
@@ -1140,28 +1145,30 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
     $('#aNext').onclick = () => opt.onDone(null);
     return;
   }
-  $('#aOk').onclick = () => { const d = out(T), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
+  $('#aOk').onclick = () => { const d = out(T), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w, aligned: ghost ? 'done' : '' }); };
   $('#aSkip').onclick = () => { const d = out({ x: 0, y: 0, s: 1, r: 0 }), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
 }
 
 /* 舊照片重新對位：每種照片以最新一張（用外框拍的）當基準，其他每張都直接對齊它，逐張確認 */
+// 對過或跳過的照片記在後端 aligned 欄（done／skip），所有手機共用，下次不再出現
 async function realignOld(p) {
   const jobs = [];
-  ['整株', '芽點'].forEach(k => { const xs = photosOf(p.id, k); for (let i = 1; i < xs.length; i++) jobs.push([k, xs[0], xs[i]]); });
-  let n = 0;
+  ['整株', '芽點'].forEach(k => { const xs = photosOf(p.id, k); for (let i = 1; i < xs.length; i++) if (!xs[i].aligned) jobs.push([k, xs[0], xs[i]]); });
+  if (!jobs.length) return toast('舊照片都對過了', 2500);
+  let n = 0, msg = '';
   for (let j = 0; j < jobs.length; j++) {
     const [k, ref, ph] = jobs[j];
-    toast('<span class="spin"></span>讀取照片…', 0);
+    toast(`${msg}<span class="spin"></span>讀取下一張…`, 0);
     let img;
     try { img = await loadCors(pxSrc(ph, 1200)); } catch (e) { toast('照片讀不到，跳過', 1500, true); continue; }
-    toast('', 1);
+    toast(msg || '', msg ? 1500 : 1);
     const r = await new Promise(res => openAlign(img, k, ph.takenAt, {
       ghost: ref, title: `${k === '芽點' ? '芽點' : '整株'} ${md(ph.takenAt)}`, prog: `${j + 1} / ${jobs.length}`,
       onDone: d => res({ d }), onStop: () => res({ stop: true }) }));
     if (r.stop) break;
-    if (!r.d) continue;
+    if (!r.d) { Api.markAligned(ph, 'skip').catch(() => {}); msg = `已跳過 ${md(ph.takenAt)}<br>`; continue; }
     toast('<span class="spin"></span>儲存中…', 0);
-    try { await Api.replaceImage(ph, r.d); n++; } catch (e) { toast(e.message, 4000, true); break; }
+    try { await Api.replaceImage(ph, r.d); n++; msg = `✓ ${md(ph.takenAt)} 已對好<br>`; } catch (e) { toast(e.message, 4000, true); break; }
   }
   closeOverlay();
   toast(n ? `已重新對位 ${n} 張` : '沒有改動', 2500);
@@ -1169,9 +1176,9 @@ async function realignOld(p) {
 }
 
 /* 存照片＋AI 分析 */
-async function savePhoto({ kind, data, takenAt }) {
+async function savePhoto({ kind, data, takenAt, aligned }) {
   const p = plant();
-  const ph = { id: uid(), plantId: p.id, takenAt, kind, imageHash: await hashStr(data), by: S.settings.name || '' };
+  const ph = { id: uid(), plantId: p.id, takenAt, kind, imageHash: await hashStr(data), by: S.settings.name || '', aligned: aligned || '' };
   toast(`<span class="spin"></span>${Api.remote() ? '上傳並 AI 分析中，約 10–30 秒…' : '儲存中…'}`, 0);
   try {
     const j = await Api.addPhoto(ph, data);
