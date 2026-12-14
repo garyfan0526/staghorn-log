@@ -212,7 +212,8 @@ function render() {
 }
 
 /* ① 總覽（雜誌風） */
-function renderHome(p) {
+// 一株的總覽資料（單株、上下排、左右滑共用）
+function homeParts(p) {
   const lb = latestAna(p.id), any = lb && lb.a;
   const anas = photosOf(p.id).map(ph => ({ ph, a: anaOf(ph) })).filter(x => x.a);   // 新到舊
   // 營養葉：用最近一張數得出來的整株照；整株照都數不出來才用近照（近照常多數，2026-12-03 改）
@@ -232,27 +233,51 @@ function renderHome(p) {
   if (lastPh && (lastPh.status === 'queued' || lastPh.status === 'new')) ai = '最新照片排隊分析中';
   const num = v => v == null || v < 0 ? '—' : v;
   const a = { antlerCount: whole('antlerCount'), shieldCount: whole('shieldCount') };
-  $('#view').innerHTML = `<div class="home">
-    <div class="top">${S.plants.length > 1 ? `<button class="psw ${S.plants.some(x => x.id !== p.id && plantDue(x)) ? 'dot' : ''}" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
-    <div class="fill"></div>
-    <div>${any ? `<span class="pw ${healthCls(any.health)}">${esc(any.health)}</span>` : ''}
+  return { lw, a,
+    head: `${any ? `<span class="pw ${healthCls(any.health)}">${esc(any.health)}</span>` : ''}
       <div class="t1">${esc(p.name)}</div>
-      <div class="s1">${esc(p.cultivar)}${days != null ? `・第 ${days} 天` : ''}</div></div>
-    <div class="nums">${lw ? `<button class="nb" data-ec><b>${num(a.antlerCount)}<i>✎</i></b><small>鹿角葉</small></button><button class="nb" data-ec><b>${num(a.shieldCount)}<i>✎</i></b><small>營養葉</small></button>` : `<div><b>${num(a.antlerCount)}</b><small>鹿角葉</small></div><div><b>${num(a.shieldCount)}</b><small>營養葉</small></div>`}<div><b>${bud ? esc(bud.tag) : '—'}</b><small>芽點</small></div></div>
-    ${ai ? `<div class="aiw"><div class="ic">AI</div><p>${ai}</p></div>` : ''}
-    <div class="chips">
-      <button data-go2="care" class="${wi.due && wi.last ? 'hot' : ''}">澆水<b>${wi.since == null ? '—' : wi.since === 0 ? '今天' : wi.since + ' 天前'}</b></button>
-      <button data-go2="care" class="${fi.hot ? 'hot' : ''}">施肥<b>${fi.short}</b></button>
-      <button data-go2="care">氣溫<b>${w ? w.now + '°C' : '—'}</b></button>
-    </div></div>`;
-  $('#view').querySelectorAll('[data-go2]').forEach(b => b.onclick = () => go(b.dataset.go2));
+      <div class="s1">${esc(p.cultivar)}${days != null ? `・第 ${days} 天` : ''}</div>`,
+    nums: `<div class="nums">${lw ? `<button class="nb" data-ec="${p.id}"><b>${num(a.antlerCount)}<i>✎</i></b><small>鹿角葉</small></button><button class="nb" data-ec="${p.id}"><b>${num(a.shieldCount)}<i>✎</i></b><small>營養葉</small></button>` : `<div><b>${num(a.antlerCount)}</b><small>鹿角葉</small></div><div><b>${num(a.shieldCount)}</b><small>營養葉</small></div>`}<div><b>${bud ? esc(bud.tag) : '—'}</b><small>芽點</small></div></div>`,
+    ai: ai ? `<div class="aiw"><div class="ic">AI</div><p>${ai}</p></div>` : '',
+    chips: (temp = true) => `<div class="chips">
+      <button data-go2="care" data-pid="${p.id}" class="${wi.due && wi.last ? 'hot' : ''}">澆水<b>${wi.since == null ? '—' : wi.since === 0 ? '今天' : wi.since + ' 天前'}</b></button>
+      <button data-go2="care" data-pid="${p.id}" class="${fi.hot ? 'hot' : ''}">施肥<b>${fi.short}</b></button>
+      ${temp ? `<button data-go2="care" data-pid="${p.id}">氣溫<b>${w ? w.now + '°C' : '—'}</b></button>` : ''}
+    </div>`,
+    temp: w ? w.now + '°C' : '—' };
+}
+const selPlant = id => { if (S.settings.plantId === id) return; S.settings.plantId = id; saveSettings(); loadWeather(plant()).then(() => S.screen === 'home' && render()); };
+function renderHome(p) {
+  const lay = S.plants.length > 1, parts = {};   // 兩株以上：左右滑切換（2026-12-14 選定）
+  S.plants.forEach(x => parts[x.id] = homeParts(x));
+  const P = parts[p.id];
+  if (lay) {
+    $('#view').innerHTML = `<div class="home swipe">
+      <div class="hsw" id="hsw">${S.plants.map(x => { const q = parts[x.id]; return `<div class="slide" data-pid="${x.id}">
+        <div class="fill"></div><div>${q.head}</div>${q.nums}${q.ai}${q.chips()}</div>`; }).join('')}</div>
+      <div class="dots">${S.plants.map(x => `<i class="${x.id === p.id ? 'on' : plantDue(x) ? 'due' : ''}"></i>`).join('')}</div></div>`;
+    const sw = $('#hsw'), idx = S.plants.indexOf(p);
+    sw.scrollLeft = idx * sw.clientWidth;
+    let t = null;
+    sw.onscroll = () => { clearTimeout(t); t = setTimeout(() => {
+      const k = Math.round(sw.scrollLeft / sw.clientWidth), x = S.plants[k]; if (!x) return;
+      $('#view').querySelectorAll('.dots i').forEach((d, n) => { d.classList.toggle('on', n === k); d.classList.toggle('due', n !== k && plantDue(S.plants[n])); });
+      selPlant(x.id);
+    }, 120); };
+  } else {
+    $('#view').innerHTML = `<div class="home">
+      <div class="top">${S.plants.length > 1 ? `<button class="psw ${S.plants.some(x => x.id !== p.id && plantDue(x)) ? 'dot' : ''}" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
+      <div class="fill"></div>
+      <div>${P.head}</div>${P.nums}${P.ai}${P.chips()}</div>`;
+  }
+  $('#view').querySelectorAll('[data-go2]').forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.pid) selPlant(b.dataset.pid); go(b.dataset.go2); });
   // 點片數：手動修正最新一張整株照的片數（AI 之後以它為基準）
-  $('#view').querySelectorAll('[data-ec]').forEach(b => b.onclick = () => editCounts(lw.ph, a));
+  $('#view').querySelectorAll('[data-ec]').forEach(b => b.onclick = e => { e.stopPropagation(); const q = parts[b.dataset.ec]; editCounts(q.lw.ph, q.a); });
   if ($('#psw')) $('#psw').onclick = () => {
     const i = S.plants.indexOf(p); S.settings.plantId = S.plants[(i + 1) % S.plants.length].id; saveSettings();
     loadWeather(plant()).then(render); render();
   };
-  bgPan($('.home'));
+  bgPan($('.home'), lay);
 }
 
 // 這株該澆水或該施肥了（總覽切換鈕的紅點用）
@@ -260,7 +285,7 @@ const plantDue = x => { const w = waterInfo(x), f = fertInfo(x); return !!(w.due
 
 /* 總覽背景：單指拖移、雙指縮放（像 iPhone 選桌布），位置存在這支手機 */
 const BG_IMG = { src: 'bg_wide.jpg', w: 2000, h: 1116 }, BG_DEF = { fx: 0.5, fy: 0.2, z: 1.2 }, LS_BG = 'staghorn.bgPos2';
-function bgPan(el) {
+function bgPan(el, still) {   // still：只套用位置、不能拖（兩株排法要讓出手勢）
   if (!el) return;
   let st = Object.assign({}, BG_DEF, JSON.parse(localStorage.getItem(LS_BG) || '{}'));
   let x, y, s;  // 目前位置（px）與縮放
@@ -273,6 +298,7 @@ function bgPan(el) {
   const save = () => { const b = box(), ex = b.w - BG_IMG.w * s, ey = b.h - BG_IMG.h * s;
     st = { fx: ex ? x / ex : 0, fy: ey ? y / ey : 0.5, z: s / base() }; localStorage.setItem(LS_BG, JSON.stringify(st)); };
   load();
+  if (still) return;
   el.style.touchAction = 'none';
   const pts = new Map(); let g = null;
   const snap = () => { const v = [...pts.values()];

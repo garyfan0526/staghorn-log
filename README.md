@@ -115,3 +115,7 @@
 ### v41：澳銀版養護手冊
 - 植物名稱或品種含 veitchii／澳銀／銀鹿／High Finger／Auburn 時，養護手冊改用 `GUIDE_V`（光、水、月曆、寒流、問題、里程碑），其餘沿用 `GUIDE`。
 - 參考：鹿的手手 LDS²（veitchii、High Finger、Auburn River）、staghornfern.org。月曆澆水天數是依資料推估的台灣平地大概值。
+
+### v43：總覽兩株左右滑
+- 兩株以上時總覽改成左右滑（`renderHome` 的 `.hsw`），滑到哪株就選哪株；底部小圓點白＝目前、紅＝另一株該澆水或可施肥（`plantDue`）。
+- 一株時維持原畫面。兩株模式背景不能拖（`bgPan(el, still)`），手勢讓給滑動。
