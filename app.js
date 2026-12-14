@@ -649,31 +649,74 @@ const GUIDE = {
     [12, 24, '1–2 年', '盾葉發育，慢慢看出株型；可能開始長側芽。'], [24, 48, '2–4 年', '可能長成比較茂密的成株，每株不一樣；評估併大板。']],
   refs: 'UF/IFAS・Wisconsin Horticulture・NC State Extension・高雄區農改場・鹿的手手 LDS²・微體溫室・松富園藝・晴花鹿苑',
 };
+// 澳銀（P. veitchii）跟第一株差在光、水、寒流：這裡只放不一樣的，其餘沿用 GUIDE
+// 參考：鹿的手手 LDS²（veitchii、High Finger、Auburn River）・staghornfern.org
+const isVeitchii = p => /veitchii|澳銀|銀鹿|high ?finger|hight ?finger|auburn/i.test(`${p.name} ${p.cultivar}`);
+const GUIDE_V = {
+  keys: ['強光', '通風', '乾透再澆'],
+  four: [['光', '半日照到全日照都可以，光越多葉子越直、銀毛越厚。只有夏天中午稍微遮一下，新葉會曬傷。葉子變綠、變軟往兩旁倒＝太暗。'],
+    ['水', '水苔完全乾了才澆，冬天更少。不要整株久泡，讓板子底部碰水、吸夠就拿起來。噴霧不能代替澆水。'],
+    ['風', '通風比溫度重要。濕又不通風會長褐斑；板子離牆約 5–10 公分。'],
+    ['肥', '只在 3–10 月施，1/4 濃度、每 3–4 週一次；11–2 月停。長得慢是正常的，不要加肥催。']],
+  place: {
+    陽台: [['光', '最好有半天直射日照。夏天中午薄遮一下（屋簷下或淡遮光網），冬天撤網。'],
+      ['方位', '東向、南向最好；北向光可能不夠；西向夏天要遮。'],
+      GUIDE.place.陽台[2],
+      ['雨', '比一般鹿角蕨更怕悶濕：連日淋雨移到有遮蔽、通風處；颱風前移進室內。'],
+      ['溫', '乾燥時短暫接近 0°C 撐得住，不要長時間低於 5°C；高溫只要通風就沒問題。']],
+    室內: [['窗', '放最亮的南窗或東窗，葉子不要貼玻璃。室內光通常不夠，葉子變綠變軟就要補光。'],
+      GUIDE.place.室內[1], GUIDE.place.室內[2],
+      ['濕', '約 40–60% 就夠，不用特別加濕；濕又悶會長褐斑。']],
+  },
+  year: [['1–2 月', '約 2–3 週，摸到全乾才澆・停肥。寒流前後保持乾燥；日夜溫差大，盾葉可能往上長出尖指，光要給足。'],
+    ['3–4 月', '約 10–14 天・開始施肥（1/4 濃度）。回暖長新葉；4 月下旬起可以換苔換板。'],
+    ['5–6 月', '約 7–10 天，梅雨乾得慢就延後・照常施肥。悶濕最容易長褐斑，加強通風。'],
+    ['7–8 月', '約 5–7 天・施肥減半，超過 35°C 暫停。耐旱不等於能放著乾，又熱又缺水會傷孢子葉；中午薄遮光。'],
+    ['9–10 月', '約 7–10 天・照常施肥。轉涼、日夜溫差變大，開始長尖指，光和風給足。'],
+    ['11–12 月', '約 2–3 週，越冷越久・停肥。最老的葉子黃落是正常的；不要放在溫暖又暗的角落過冬。']],
+  water: [GUIDE.water[0],
+    ['摸水苔', '從側邊輕壓、避開芽點。裡外都乾才澆；表面乾、裡面還有濕氣就再等。'],
+    ['泡水', '把板子底部放進水裡，讓水苔從下面吸水，吸夠就拿起來。不要整株長時間泡著，盾葉邊緣容易變褐乾縮。'],
+    GUIDE.water[3]],
+  waterNote: '銀鹿大多是被照顧死的，不是被放著死的。陽台、室內沒有夜露，乾得比較快：以水苔乾不乾、盾葉狀態為準，不照固定天數。',
+  moss: GUIDE.moss.slice(0, 5).concat([['水苔', '鬆鬆薄薄一層比厚厚一團好，排水快、根透氣。'], ['側芽', '銀鹿側芽多，留在母株上一起長；要分等側芽長出尖指再分。']]),
+  weather: [['寒流', '比一般鹿角蕨耐寒，乾燥時短暫接近 0°C 撐得住。低於 5°C：前幾天停水、移到避風處；濕的根遇上低溫最危險。'], ...GUIDE.weather.slice(1)],
+  faq: [['孢子葉變綠、變軟、往兩旁倒？', '光不夠。慢慢移到更亮的位置；從室內移到戶外要花 1–2 週適應。'],
+    ['葉子上有褐色斑點？', '太濕又不通風：減少澆水、加強通風。'],
+    ['盾葉頂端的尖指乾掉？', '正常老化，不用剪。'],
+    ['長得很慢、沒長出尖指？', '銀鹿本來就長得慢，尖指要成株才有，通常兩年以上；平地又濕又熱、光不夠時會長成圓臉，不要靠加肥催。'],
+    ...GUIDE.faq.filter(([q]) => !/垂葉|新葉小/.test(q)).map(([q, a]) => [q, a.replace('爪哇系常有側芽能接手', '銀鹿側芽多，常能接手')])],
+  miles: [[0, 6, '0–6 個月', '適應新環境，觀察孢子葉是否直立、銀毛是否變厚。'], [6, 12, '6–12 個月', '新葉陸續長出，長得慢是正常的。'],
+    [12, 24, '1–2 年', '盾葉漸大，可能開始長側芽。'], [24, 48, '2–4 年', '成株才會長出尖指，秋冬日夜溫差大時最明顯。']],
+  refs: '鹿的手手 LDS²・staghornfern.org',
+};
+const guideFor = p => isVeitchii(p) ? Object.assign({}, GUIDE, GUIDE_V) : GUIDE;
 const GTABS = ['重點', '擺放', '月曆', '澆水', '施肥', '水苔', '天氣', '問題'];
 function renderGuide(p) {
+  const G = guideFor(p);
   const loc = S.guideLoc || (p.location === '室內' ? '室內' : '陽台');
   const tab = S.guideTab || '重點';
   const months = p.startDate ? dayDiff(p.startDate, today()) / 30.44 : 0;
   const li = arr => arr.map(([k, v]) => `<li><span class="k">${k}</span><span class="v">${v}</span></li>`).join('');
   const box = arr => `<div class="card" style="padding:2px 14px"><ul class="fd glist">${li(arr)}</ul></div>`;
   const body = {
-    重點: () => `<div class="gkeys">${GUIDE.keys.map(k => `<span>${k}</span>`).join('<i>×</i>')}</div>
-      <div class="sec">照顧四件事</div>${box(GUIDE.four)}`,
-    擺放: () => `<div class="sg gloc">${['陽台', '室內'].map(o => `<button class="${o === loc ? 'on' : ''}" data-v="${o}">${o}</button>`).join('')}</div>${box(GUIDE.place[loc])}`,
-    月曆: () => `${box(GUIDE.year)}<p class="gnote out">${GUIDE.yearNote}</p>`,
-    澆水: () => `<div class="card"><ol class="steps">${GUIDE.water.map(([k, v]) => `<li><b>${k}</b>${v}</li>`).join('')}</ol><p class="gnote">${GUIDE.waterNote}</p></div>`,
-    施肥: () => `${box(GUIDE.feed)}<p class="gnote out">${GUIDE.feedNote}</p>`,
-    水苔: () => box(GUIDE.moss),
-    天氣: () => box(GUIDE.weather),
-    問題: () => `<div class="faq">${GUIDE.faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>`,
+    重點: () => `<div class="gkeys">${G.keys.map(k => `<span>${k}</span>`).join('<i>×</i>')}</div>
+      <div class="sec">照顧四件事</div>${box(G.four)}`,
+    擺放: () => `<div class="sg gloc">${['陽台', '室內'].map(o => `<button class="${o === loc ? 'on' : ''}" data-v="${o}">${o}</button>`).join('')}</div>${box(G.place[loc])}`,
+    月曆: () => `${box(G.year)}<p class="gnote out">${G.yearNote}</p>`,
+    澆水: () => `<div class="card"><ol class="steps">${G.water.map(([k, v]) => `<li><b>${k}</b>${v}</li>`).join('')}</ol><p class="gnote">${G.waterNote}</p></div>`,
+    施肥: () => `${box(G.feed)}<p class="gnote out">${G.feedNote}</p>`,
+    水苔: () => box(G.moss),
+    天氣: () => box(G.weather),
+    問題: () => `<div class="faq">${G.faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>`,
   }[tab]();
   $('#view').innerHTML = `<div class="pg guide">
     <div class="hd"><div style="display:flex;align-items:center"><button class="back" id="back">‹</button><div class="t">養護手冊</div></div></div>
     <div class="sg gtabs">${GTABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
     <div class="gbody">${body}</div>
     ${tab === '問題' ? '' : `<div class="sec">成長里程碑</div>
-    <div class="miles">${GUIDE.miles.map(([a, b, t, d]) => `<div class="${months >= a && months < b ? 'now' : months >= b ? 'done' : ''}"><b>${t}</b><span>${p.startDate ? `至 ${addDays(p.startDate, Math.round(b * 30.44)).slice(0, 7).replace('-', '.')}` : ''}</span><p>${d}</p></div>`).join('')}</div>`}
-    <p class="gref">參考：${GUIDE.refs}</p>
+    <div class="miles">${G.miles.map(([a, b, t, d]) => `<div class="${months >= a && months < b ? 'now' : months >= b ? 'done' : ''}"><b>${t}</b><span>${p.startDate ? `至 ${addDays(p.startDate, Math.round(b * 30.44)).slice(0, 7).replace('-', '.')}` : ''}</span><p>${d}</p></div>`).join('')}</div>`}
+    <p class="gref">參考：${G.refs}</p>
     ${SIG}</div>`;
   $('#back').onclick = () => go('care');
   $('#view').querySelectorAll('.gtabs button').forEach(b => b.onclick = () => { S.guideTab = b.dataset.t; render(); $('#view').scrollTop = 0; });

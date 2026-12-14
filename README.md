@@ -111,3 +111,7 @@
 - 分析頁「改植物」：照片存錯株可搬過去（後端 updatePhoto 收 plantId，清掉 aligned），搬完自動重新分析。
 - 記澆水／施肥時可勾多株，一次各存一筆。
 - 總覽切換鈕：另一株該澆水或可施肥時亮紅點。
+
+### v41：澳銀版養護手冊
+- 植物名稱或品種含 veitchii／澳銀／銀鹿／High Finger／Auburn 時，養護手冊改用 `GUIDE_V`（光、水、月曆、寒流、問題、里程碑），其餘沿用 `GUIDE`。
+- 參考：鹿的手手 LDS²（veitchii、High Finger、Auburn River）、staghornfern.org。月曆澆水天數是依資料推估的台灣平地大概值。
