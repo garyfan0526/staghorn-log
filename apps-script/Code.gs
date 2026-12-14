@@ -12,7 +12,7 @@
 
 const SH_PLANT = '植物', SH_PHOTO = '照片', SH_LOG = '照顧', SH_SUG = '建議';
 const PLANT_COLS = ['id', 'name', 'cultivar', 'startDate', 'location', 'lat', 'lon', 'placeName',
-  'fertType', 'fertName', 'fertInterval', 'fertStopTemp', 'coldWarn', 'waterRemind', 'waterAuto', 'createdAt'];
+  'fertType', 'fertName', 'fertInterval', 'fertStopTemp', 'coldWarn', 'waterRemind', 'waterAuto', 'createdAt', 'futureImg'];
 const PHOTO_COLS = ['id', 'plantId', 'takenAt', 'kind', 'imageId', 'imageHash', 'by', 'status', 'analysis', 'error', 'createdAt', 'aligned'];
 const LOG_COLS = ['id', 'plantId', 'date', 'type', 'note', 'by', 'createdAt'];
 const SUG_COLS = ['id', 'plantId', 'photoId', 'createdAt', 'field', 'from', 'to', 'reason', 'status'];
@@ -85,8 +85,26 @@ const ACTIONS = {
   savePlant(req) {
     const p = req.plant;
     if (!p || !p.id) throw new Error('缺少植物資料');
-    withLock_(() => upsert_(SH_PLANT, PLANT_COLS, p));
+    withLock_(() => {
+      ensureSheet_(ss_(), SH_PLANT, PLANT_COLS);
+      // 舊版前端沒有 futureImg 欄位，存植物時不要把成株模擬圖清掉
+      if (p.futureImg == null) { const o = readAll_(SH_PLANT, PLANT_COLS).find(x => x.id === p.id); if (o) p.futureImg = o.futureImg; }
+      upsert_(SH_PLANT, PLANT_COLS, p);
+    });
     return { plant: p };
+  },
+  // 成株模擬圖：存到 Drive，換圖時舊檔丟垃圾桶；data 空字串＝移除
+  setFutureImg(req) {
+    return withLock_(() => {
+      ensureSheet_(ss_(), SH_PLANT, PLANT_COLS);
+      const p = readAll_(SH_PLANT, PLANT_COLS).find(x => x.id === req.plantId);
+      if (!p) throw new Error('找不到植物');
+      const old = p.futureImg;
+      p.futureImg = req.data ? saveImage_(req.data, req.mime, 'future') : '';
+      upsert_(SH_PLANT, PLANT_COLS, p);
+      if (old) { try { DriveApp.getFileById(old).setTrashed(true); } catch (e) { /* 已不存在 */ } }
+      return { plant: p };
+    });
   },
   saveLog(req) {
     const l = req.log;

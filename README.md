@@ -5,7 +5,7 @@
 ## 目前狀態（2026-11-30）
 - ✅ 已上線：**https://garyfan0526.github.io/staghorn-log/**（iPhone 用 Safari 開 →「分享 → 加入主畫面」→ 設定頁輸入通關密碼和名字）
 - ✅ 後端：Apps Script「鹿角蕨成長紀錄 API」，在 **beeckham03@gmail.com** 帳號（跟 GT7 同帳號）；試算表「鹿角蕨成長紀錄」、雲端硬碟「鹿角蕨照片」、每小時重試排程都已建立
-  - 部署網址 `AKfycbyZ2p5…/exec`（目前第 11 版），寫在 `app.js` 的 `DEFAULT_API_URL`
+  - 部署網址 `AKfycbyZ2p5…/exec`（目前第 12 版），寫在 `app.js` 的 `DEFAULT_API_URL`
   - Gemini 金鑰沿用 GT7 那 4 把（`GEMINI_API_KEY`～`_4`，2026-11-30 testKeys 全部有效），兩個 App 共用額度
 - ✅ 前端 7 個畫面本機示範模式實測過
 - ⏳ 手機實機（iPhone 相機疊圖、上傳＋AI 分析）待 Gary 實測
@@ -120,3 +120,9 @@
 - 兩株以上時總覽改成左右滑（`renderHome` 的 `.hsw`），滑到哪株就選哪株；底部小圓點白＝目前、紅＝另一株該澆水或可施肥（`plantDue`）。
 - 一株時維持原畫面。兩株模式背景不能拖（`bgPan(el, still)`），手勢讓給滑動。
 - v44：修 iPhone 滑到第二株後按拍照仍是第一株（重畫時捲動被拉回 0 被當成換株）。改成只認手指滑動，`go()` 以畫面上看的那株為準。
+
+### v45 / 後端第 12 版：成株模擬圖
+- 總覽名字右邊的小圓圖（68px，上緣對齊健康標籤，淡綠底＋牛皮紙虛線＋米白外圈），點開全螢幕看整張；沒放圖就不顯示
+- 設定頁「植物」組最下面「成株模擬圖」：從相簿選圖 → `shrink` 到 900px → 後端 `setFutureImg`（存 Drive、舊檔丟垃圾桶，`data` 空字串＝移除）
+- 植物表新增 `futureImg` 欄（Drive 檔案 id，`ensureSheet_` 自動補表頭）；`savePlant` 收到沒有 `futureImg` 的植物（舊版前端）會沿用表上的值，不會清掉
+- 圖是 Gary 用 AI 生的插畫（畫風跟總覽背景一致），不放進 repo

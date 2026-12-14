@@ -70,6 +70,10 @@ const Api = {
     if (this.remote()) await this.post('savePlant', { plant: p });
     upsertLocal(S.plants, p); if (!this.remote()) this.persist();
   },
+  async setFutureImg(p, dataUrl) {
+    if (this.remote()) { const j = await this.post('setFutureImg', { plantId: p.id, data: dataUrl.split(',')[1], mime: 'image/jpeg' }); p.futureImg = j.plant.futureImg; }
+    else { p.futureImg = dataUrl; this.persist(); }
+  },
   async saveLog(l) {
     if (this.remote()) await this.post('saveLog', { log: l });
     upsertLocal(S.logs, l); if (!this.remote()) this.persist();
@@ -151,6 +155,7 @@ const lastLog = (pid, type) => logsOf(pid).find(l => l.type === type);
 const anaRaw = ph => { try { return ph && ph.analysis ? JSON.parse(ph.analysis) : null; } catch (e) { return null; } };
 // 手動修正的片數（manual）蓋過 AI 數的
 const anaOf = ph => { const a = anaRaw(ph); if (!a || a.notPlant) return null; return a.manual ? Object.assign({}, a, a.manual) : a; };
+const futSrc = (p, w = 1200) => /^(data:|demo\/|https?:)/.test(p.futureImg) ? p.futureImg : `https://drive.google.com/thumbnail?id=${encodeURIComponent(p.futureImg)}&sz=w${w}`;
 const imgSrc = (ph, w = 1200) => ph.imageId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(ph.imageId)}&sz=w${w}` : (ph.imageData || '');
 const latestAna = (pid, kind) => { const ph = photosOf(pid, kind).find(x => anaOf(x)); return ph ? { ph, a: anaOf(ph) } : null; };
 const healthCls = h => h === '警告' ? 'bad' : h === '注意' ? 'warn' : '';
@@ -237,8 +242,8 @@ function homeParts(p) {
   const num = v => v == null || v < 0 ? '—' : v;
   const a = { antlerCount: whole('antlerCount'), shieldCount: whole('shieldCount') };
   return { lw, a,
-    head: `${any ? `<span class="pw ${healthCls(any.health)}">${esc(any.health)}</span>` : ''}
-      <div class="t1">${esc(p.name)}</div>
+    head: `<div class="hn"><div>${any ? `<span class="pw ${healthCls(any.health)}">${esc(any.health)}</span>` : ''}
+      <div class="t1">${esc(p.name)}</div></div>${p.futureImg ? `<button class="fut" data-fut="${p.id}"><img src="${futSrc(p, 300)}" alt=""></button>` : ''}</div>
       <div class="s1">${esc(p.cultivar)}${days != null ? `・第 ${days} 天` : ''}</div>`,
     nums: `<div class="nums">${lw ? `<button class="nb" data-ec="${p.id}"><b>${num(a.antlerCount)}<i>✎</i></b><small>鹿角葉</small></button><button class="nb" data-ec="${p.id}"><b>${num(a.shieldCount)}<i>✎</i></b><small>營養葉</small></button>` : `<div><b>${num(a.antlerCount)}</b><small>鹿角葉</small></div><div><b>${num(a.shieldCount)}</b><small>營養葉</small></div>`}<div><b>${bud ? esc(bud.tag) : '—'}</b><small>芽點</small></div></div>`,
     ai: ai ? `<div class="aiw"><div class="ic">AI</div><p>${ai}</p></div>` : '',
@@ -279,6 +284,8 @@ function renderHome(p) {
   }
   $('#view').querySelectorAll('[data-go2]').forEach(b => b.onclick = e => { e.stopPropagation(); if (b.dataset.pid) selPlant(b.dataset.pid); go(b.dataset.go2); });
   // 點片數：手動修正最新一張整株照的片數（AI 之後以它為基準）
+  $('#view').querySelectorAll('[data-fut]').forEach(b => b.onclick = e => { e.stopPropagation(); const x = S.plants.find(q => q.id === b.dataset.fut); if (!x) return;
+    const v = document.createElement('div'); v.className = 'futv'; v.innerHTML = `<img src="${futSrc(x)}" alt="">`; v.onclick = () => v.remove(); document.body.appendChild(v); });
   $('#view').querySelectorAll('[data-ec]').forEach(b => b.onclick = e => { e.stopPropagation(); const q = parts[b.dataset.ec]; editCounts(q.lw.ph, q.a); });
   if ($('#psw')) $('#psw').onclick = () => {
     const i = S.plants.indexOf(p); S.settings.plantId = S.plants[(i + 1) % S.plants.length].id; saveSettings();
@@ -798,6 +805,7 @@ function renderSettings(p) {
       <div class="it"><span class="k">名稱</span><input type="text" data-f="name" value="${esc(p.name)}"></div>
       <div class="it"><span class="k">品種</span><input type="text" data-f="cultivar" value="${esc(p.cultivar)}"></div>
       <div class="it"><span class="k">入住日期</span><input type="date" data-f="startDate" value="${esc(p.startDate)}"></div>
+      <div class="it"><span class="k">成株模擬圖</span><button class="futb" id="futB">${p.futureImg ? `<img src="${futSrc(p, 200)}" alt="">` : '選圖'}</button><input type="file" accept="image/*" id="futF" hidden></div>
     </div>
     <div class="sec"><svg viewBox="0 0 24 24" stroke="${ICO.施肥[0]}">${ICO.施肥[2]}</svg>施肥</div>
     <div class="grp">
@@ -826,6 +834,12 @@ function renderSettings(p) {
     ${SIG}</div>`;
 
   let tm = null;
+  $('#futB').onclick = () => { $('#futF').value = ''; $('#futF').click(); };
+  $('#futF').onchange = async () => {
+    const file = $('#futF').files[0]; if (!file) return;
+    toast('上傳中…');
+    try { await Api.setFutureImg(p, await shrink(file, 900)); toast('已換上成株模擬圖'); render(); } catch (e) { toast(e.message, 4000, true); }
+  };
   const savePlantSoon = () => { clearTimeout(tm); tm = setTimeout(() => Api.savePlant(p).catch(e => toast(e.message, 4000, true)), 600); };
   $('#view').querySelectorAll('[data-f]').forEach(inp => inp.onchange = () => { p[inp.dataset.f] = inp.value.trim(); savePlantSoon(); });
   $('#view').querySelectorAll('.stp').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = () => {
