@@ -103,6 +103,10 @@ const Api = {
     if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, takenAt: ph.takenAt, kind: ph.kind }); if (j.photo) upsertLocal(S.photos, j.photo); }
     else { upsertLocal(S.photos, ph); this.persist(); }
   },
+  async movePhoto(ph, plantId) {   // 照片存錯株：搬到另一株（對位紀錄清掉）
+    if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, plantId }); if (j.photo) upsertLocal(S.photos, j.photo); }
+    else { Object.assign(ph, { plantId, aligned: '' }); upsertLocal(S.photos, ph); this.persist(); }
+  },
   async setCounts(ph, counts) {   // 手動修正片數，存在分析結果的 manual
     if (this.remote()) { const j = await this.post('updatePhoto', { id: ph.id, counts: Object.assign({}, counts, { by: S.settings.name || '' }) }); if (j.photo) upsertLocal(S.photos, j.photo); }
     else { const a = anaRaw(ph) || {}; a.manual = Object.assign({}, counts, { by: S.settings.name || '' }); ph.analysis = JSON.stringify(a); upsertLocal(S.photos, ph); this.persist(); }
@@ -229,7 +233,7 @@ function renderHome(p) {
   const num = v => v == null || v < 0 ? '—' : v;
   const a = { antlerCount: whole('antlerCount'), shieldCount: whole('shieldCount') };
   $('#view').innerHTML = `<div class="home">
-    <div class="top">${S.plants.length > 1 ? `<button class="psw" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
+    <div class="top">${S.plants.length > 1 ? `<button class="psw ${S.plants.some(x => x.id !== p.id && plantDue(x)) ? 'dot' : ''}" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
     <div class="fill"></div>
     <div>${any ? `<span class="pw ${healthCls(any.health)}">${esc(any.health)}</span>` : ''}
       <div class="t1">${esc(p.name)}</div>
@@ -250,6 +254,9 @@ function renderHome(p) {
   };
   bgPan($('.home'));
 }
+
+// 這株該澆水或該施肥了（總覽切換鈕的紅點用）
+const plantDue = x => { const w = waterInfo(x), f = fertInfo(x); return !!(w.due && w.last) || !!f.hot; };
 
 /* 總覽背景：單指拖移、雙指縮放（像 iPhone 選桌布），位置存在這支手機 */
 const BG_IMG = { src: 'bg_wide.jpg', w: 2000, h: 1116 }, BG_DEF = { fx: 0.5, fy: 0.2, z: 1.2 }, LS_BG = 'staghorn.bgPos2';
@@ -466,7 +473,7 @@ function renderPhoto(p) {
   $('#view').innerHTML = `<div class="pg">
     <div class="hd"><div style="display:flex;align-items:center"><button class="back" id="back">‹</button><div><div class="t">${md(ph.takenAt)} 分析</div><div class="s">${prev ? `跟 ${md(prev.takenAt)} 比較` : ph.kind === '芽點' ? '芽點近照' : '整株'}${ph.by ? '・' + esc(ph.by) + ' 拍' : ''}</div></div></div>${a ? `<span class="pill ${healthCls(a.health)}">${esc(a.health)}</span>` : ''}</div>
     ${cmp}${body}
-    <div class="acts"><button class="btn ghost" id="cd">改日期</button><button class="btn ghost" id="ck">改種類</button>${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
+    <div class="acts"><button class="btn ghost" id="cd">改日期</button><button class="btn ghost" id="ck">改種類</button>${S.plants.length > 1 ? `<button class="btn ghost" id="cpm">改植物</button>` : ''}${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
   $('#back').onclick = () => go('timeline');
   const c = $('#cmp');
   if (c) {
@@ -502,6 +509,13 @@ function renderPhoto(p) {
     };
   };
   // 改種類（拍照時切錯整株／芽點）：改完重新分析，縮時、圖表、時間軸都照新種類
+  if ($('#cpm')) $('#cpm').onclick = () => pickPlant(ph.plantId, async x => {
+    try {
+      await Api.movePhoto(ph, x.id);
+      S.settings.plantId = x.id; saveSettings(); render();
+      if (Api.remote()) await reanalyze(); else toast(`已移到${x.name}`);
+    } catch (e) { toast(e.message, 4000, true); render(); }
+  });
   $('#ck').onclick = () => {
     let k = ph.kind;
     sheet(`<h3>改種類</h3>
@@ -670,16 +684,22 @@ function logSheet(type) {
   const p = plant();
   const note = type === '施肥' ? (p.fertName || '') : type === '移位置' ? (p.location === '室內' ? '移到陽台' : '移到室內') : '';
   sheet(`<h3>${type}</h3>
-    <div class="grp"><div class="it"><span class="k">日期</span><input type="date" id="lgD" value="${today()}"></div>
+    <div class="grp">${S.plants.length > 1 ? `<div class="it"><span class="k">植物</span><span class="sg" id="lgP">${S.plants.map(x => `<button class="${x.id === p.id ? 'on' : ''}" data-v="${x.id}">${esc(x.name)}</button>`).join('')}</span></div>` : ''}<div class="it"><span class="k">日期</span><input type="date" id="lgD" value="${today()}"></div>
     <div class="it"><span class="k">備註</span><input type="text" id="lgN" value="${esc(note)}" placeholder="（可不填）"></div></div>
     <div class="row2"><button class="btn ghost" data-close>取消</button><button class="btn" id="lgOk">儲存</button></div>`);
+  if ($('#lgP')) $('#lgP').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; b.classList.toggle('on'); };
   $('#lgOk').onclick = async () => {
-    const l = { id: uid(), plantId: p.id, date: $('#lgD').value || today(), type, note: $('#lgN').value.trim(), by: S.settings.name || '', createdAt: new Date().toISOString() };
+    const ids = $('#lgP') ? [...$('#lgP').querySelectorAll('.on')].map(b => b.dataset.v) : [p.id];
+    if (!ids.length) return toast('請選植物', 2000, true);
+    const date = $('#lgD').value || today(), note = $('#lgN').value.trim(), at = new Date().toISOString();
     closeOverlay();
     try {
-      await Api.saveLog(l);
-      if (type === '移位置' && /室內|陽台/.test(l.note)) { p.location = /室內/.test(l.note) ? '室內' : '陽台'; await Api.savePlant(p); }
-      toast(`已記錄${type}`); render();
+      for (const pid of ids) {   // 勾幾株就記幾筆
+        await Api.saveLog({ id: uid(), plantId: pid, date, type, note, by: S.settings.name || '', createdAt: at });
+        const q = S.plants.find(x => x.id === pid);
+        if (type === '移位置' && /室內|陽台/.test(note) && q) { q.location = /室內/.test(note) ? '室內' : '陽台'; await Api.savePlant(q); }
+      }
+      toast(`已記錄${type}${ids.length > 1 ? `（${ids.length} 株）` : ''}`); render();
     } catch (e) { toast(e.message, 4000, true); }
   };
 }
@@ -815,6 +835,23 @@ function addPlantSheet() {
   };
 }
 
+// 選植物（拍照切換、照片改植物共用）；兩株以上才會用到
+function pickPlant(curId, cb, list = S.plants) {
+  const o = $('#overlay'), own = !o.classList.contains('show');
+  if (own) o.classList.add('show');
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = `<div class="sheet"><h3>植物</h3><div class="grp">${list.map(x => `<button class="it ppk ${x.id === curId ? 'on' : ''}" data-id="${x.id}"><span class="k">${esc(x.name)}</span><span class="v">${esc(x.cultivar || '')}</span></button>`).join('')}</div>
+    <div class="row2"><button class="btn ghost" data-x>取消</button></div></div>`;
+  o.appendChild(el);
+  const done = () => { el.remove(); if (own) closeOverlay(); };
+  el.onclick = e => {
+    const b = e.target.closest('[data-id]');
+    if (b) { done(); if (b.dataset.id !== curId) cb(list.find(x => x.id === b.dataset.id)); }
+    else if (e.target === el || e.target.hasAttribute('data-x')) done();
+  };
+}
+
 /* ───────────────────────── ② 拍照（疊上次照片對位） ───────────────────────── */
 // 對照照片：預設最新一張同類照片；使用者選過就記住（每盆、每種類各記一張）
 const ghostKey = (pid, kind) => `staghorn.ghostSel.${pid}.${kind}`;
@@ -912,7 +949,7 @@ async function openCamera(kind = '整株') {
   showOverlay(`<div class="cam">
     <video id="vid" playsinline autoplay muted></video>
     <div class="frame" id="frm">${ghost ? `<img id="gh" src="${imgSrc(ghost)}" style="opacity:${op}" alt="">` : ''}<div id="bdw">${bdSvg(bdOf(ghost))}</div></div>
-    <div class="tb"><button class="xb" id="cx">✕</button><div class="seg">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div><span style="width:38px"></span></div>
+    <div class="tb"><button class="xb" id="cx">✕</button><div class="seg">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>${S.plants.length > 1 ? `<button class="cpl" id="cpl">${esc(p.name)} ▾</button>` : '<span style="width:38px"></span>'}</div>
     <div class="bot">${ghost ? `<div class="sl"><button class="gsel" id="gsel">${md(ghost.takenAt)} ▾</button><input type="range" id="op" min="0" max="0.8" step="0.02" value="${op}"><span id="opv">${Math.round(op * 100)}%</span></div>` : ''}
       <div class="btns"><button class="th" id="gth">${ghost ? `<img src="${imgSrc(ghost, 200)}" alt="">` : ''}</button><button class="sh" id="snap"><i></i></button><div class="rg">${ghost ? `<button class="gl" id="bdb">框</button>` : ''}<button class="gl" id="alb">相簿</button></div></div></div>
   </div>`);
@@ -924,6 +961,7 @@ async function openCamera(kind = '整株') {
   };
   layout(); window.onresize = layout;
   $('#cx').onclick = () => { stopStream(); closeOverlay(); };
+  if ($('#cpl')) $('#cpl').onclick = () => pickPlant(p.id, x => { S.settings.plantId = x.id; saveSettings(); stopStream(); render(); openCamera(kind); });
   document.querySelectorAll('.cam .seg button').forEach(b => b.onclick = () => { stopStream(); openCamera(b.dataset.k); });
   if ($('#op')) $('#op').oninput = e => { $('#gh').style.opacity = e.target.value; $('#opv').textContent = Math.round(e.target.value * 100) + '%'; localStorage.setItem('staghorn.ghost', e.target.value); };
   $('#alb').onclick = () => pickFile(kind);

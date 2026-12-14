@@ -120,6 +120,11 @@ const ACTIONS = {
       if (!['整株', '芽點'].includes(req.kind)) throw new Error('種類不對');
       ph.kind = req.kind;
     }
+    // 照片存錯株：搬到另一株，對位紀錄清掉（之後會重新分析）
+    if (req.plantId != null) {
+      if (!readAll_(SH_PLANT, PLANT_COLS).some(p => p.id === req.plantId)) throw new Error('找不到植物');
+      ph.plantId = req.plantId; ph.aligned = '';
+    }
     // 手動修正片數：存在分析結果的 manual，AI 之後以它為基準
     if (req.counts != null) {
       const ok = n => Number.isInteger(n) && n >= 0 && n <= 30;
