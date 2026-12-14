@@ -198,6 +198,9 @@ async function loadWeather(p) {
 
 /* ───────────────────────── 畫面 ───────────────────────── */
 function go(screen, opt = {}) {
+  // 總覽左右滑：以畫面上正在看的那株為準（iPhone 重畫時捲動位置可能跑掉，2026-12-14）
+  const sw = S.screen === 'home' && $('#hsw');
+  if (sw && sw.clientWidth) { const x = S.plants[Math.round(sw.scrollLeft / sw.clientWidth)]; if (x && x.id !== S.settings.plantId) { S.settings.plantId = x.id; saveSettings(); } }
   if (screen === 'camera') return openCamera();
   S.screen = screen;
   if (opt.photoId) S.photoId = opt.photoId;
@@ -246,10 +249,11 @@ function homeParts(p) {
     </div>`,
     temp: w ? w.now + '°C' : '—' };
 }
-const selPlant = id => { if (S.settings.plantId === id) return; S.settings.plantId = id; saveSettings(); loadWeather(plant()).then(() => S.screen === 'home' && render()); };
+const selPlant = id => { if (S.settings.plantId === id) return; S.settings.plantId = id; saveSettings(); };
 function renderHome(p) {
   const lay = S.plants.length > 1, parts = {};   // 兩株以上：左右滑切換（2026-12-14 選定）
   S.plants.forEach(x => parts[x.id] = homeParts(x));
+  S.plants.forEach(x => { if (!S.wx[wxKey(x)]) loadWeather(x).then(() => S.wx[wxKey(x)] && S.screen === 'home' && render()); });
   const P = parts[p.id];
   if (lay) {
     $('#view').innerHTML = `<div class="home swipe">
@@ -258,8 +262,11 @@ function renderHome(p) {
       <div class="dots">${S.plants.map(x => `<i class="${x.id === p.id ? 'on' : plantDue(x) ? 'due' : ''}"></i>`).join('')}</div></div>`;
     const sw = $('#hsw'), idx = S.plants.indexOf(p);
     sw.scrollLeft = idx * sw.clientWidth;
-    let t = null;
-    sw.onscroll = () => { clearTimeout(t); t = setTimeout(() => {
+    requestAnimationFrame(() => { sw.scrollLeft = idx * sw.clientWidth; });
+    // 只認手指滑的：程式重畫造成的捲動不算換株
+    let t = null, user = false;
+    ['touchstart', 'pointerdown', 'wheel'].forEach(ev => sw.addEventListener(ev, () => { user = true; }, { passive: true }));
+    sw.onscroll = () => { if (!user) return; clearTimeout(t); t = setTimeout(() => {
       const k = Math.round(sw.scrollLeft / sw.clientWidth), x = S.plants[k]; if (!x) return;
       $('#view').querySelectorAll('.dots i').forEach((d, n) => { d.classList.toggle('on', n === k); d.classList.toggle('due', n !== k && plantDue(S.plants[n])); });
       selPlant(x.id);
