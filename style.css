@@ -363,7 +363,7 @@ button.mo{width:calc(100% + 22px);text-align:left}
 
 /* 成株模擬圖：名字旁小圓圖（上緣對齊健康標籤），點開看整張 */
 .home .hn{display:flex;align-items:flex-end;gap:12px}
-.home .fut{flex:0 0 auto;align-self:flex-end;width:68px;height:68px;padding:0;border:2px dashed var(--dash);border-radius:50%;overflow:hidden;background:var(--leafbg);box-shadow:0 0 0 3px rgba(250,247,242,.95),0 2px 8px rgba(0,0,0,.45)}
+.home .fut{flex:0 0 auto;align-self:flex-end;width:62px;height:62px;margin-bottom:6px;padding:0;border:2px dashed var(--dash);border-radius:50%;overflow:hidden;background:var(--leafbg);box-shadow:0 0 0 3px rgba(250,247,242,.95),0 2px 8px rgba(0,0,0,.45)}
 .home .fut img{width:100%;height:100%;object-fit:cover;transform:scale(1.18);transform-origin:50% 56%;display:block}
 .futv{position:fixed;inset:0;z-index:90;background:rgba(20,22,18,.88);display:flex;align-items:center;justify-content:center;padding:20px}
 .futv img{max-width:100%;max-height:100%;border-radius:8px}
