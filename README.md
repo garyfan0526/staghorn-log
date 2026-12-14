@@ -126,3 +126,7 @@
 - 設定頁「植物」組最下面「成株模擬圖」：從相簿選圖 → `shrink` 到 900px → 後端 `setFutureImg`（存 Drive、舊檔丟垃圾桶，`data` 空字串＝移除）
 - 植物表新增 `futureImg` 欄（Drive 檔案 id，`ensureSheet_` 自動補表頭）；`savePlant` 收到沒有 `futureImg` 的植物（舊版前端）會沿用表上的值，不會清掉
 - 圖是 Gary 用 AI 生的插畫（畫風跟總覽背景一致），不放進 repo
+
+### v47：夜景＋背景手勢分區
+- 18:00–06:00 總覽背景換 `bg_night.jpg`（Gary 用 AI 從 `bg_wide.jpg` 改的夜景，構圖相同、2000×1116）；`isNight()` 看手機時間，App 開著每分鐘檢查一次
+- 兩株以上時背景也能拖／縮放：上半部空白（`.home > .fill`）給 `bgPan`，下半部 `.hsw` 資訊區左右滑換株（`bgPan` 忽略從 `.hsw` 開始的手勢）

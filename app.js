@@ -261,9 +261,11 @@ function renderHome(p) {
   S.plants.forEach(x => { if (!S.wx[wxKey(x)]) loadWeather(x).then(() => S.wx[wxKey(x)] && S.screen === 'home' && render()); });
   const P = parts[p.id];
   if (lay) {
-    $('#view').innerHTML = `<div class="home swipe">
+    // 上半部空白處拖動／縮放背景，下半部資訊區左右滑換株
+    $('#view').innerHTML = `<div class="home swipe${isNight() ? ' night' : ''}">
+      <div class="fill"></div>
       <div class="hsw" id="hsw">${S.plants.map(x => { const q = parts[x.id]; return `<div class="slide" data-pid="${x.id}">
-        <div class="fill"></div><div>${q.head}</div>${q.nums}${q.ai}${q.chips()}</div>`; }).join('')}</div>
+        <div>${q.head}</div>${q.nums}${q.ai}${q.chips()}</div>`; }).join('')}</div>
       <div class="dots">${S.plants.map(x => `<i class="${x.id === p.id ? 'on' : plantDue(x) ? 'due' : ''}"></i>`).join('')}</div></div>`;
     const sw = $('#hsw'), idx = S.plants.indexOf(p);
     sw.scrollLeft = idx * sw.clientWidth;
@@ -277,7 +279,7 @@ function renderHome(p) {
       selPlant(x.id);
     }, 120); };
   } else {
-    $('#view').innerHTML = `<div class="home">
+    $('#view').innerHTML = `<div class="home${isNight() ? ' night' : ''}">
       <div class="top">${S.plants.length > 1 ? `<button class="psw ${S.plants.some(x => x.id !== p.id && plantDue(x)) ? 'dot' : ''}" id="psw">${esc(p.name)} ▾</button>` : ''}</div>
       <div class="fill"></div>
       <div>${P.head}</div>${P.nums}${P.ai}${P.chips()}</div>`;
@@ -291,8 +293,12 @@ function renderHome(p) {
     const i = S.plants.indexOf(p); S.settings.plantId = S.plants[(i + 1) % S.plants.length].id; saveSettings();
     loadWeather(plant()).then(render); render();
   };
-  bgPan($('.home'), lay);
+  bgPan($('.home'));
 }
+
+// 晚上 6 點到早上 6 點總覽換夜景；App 開著跨過時間點也會換
+const isNight = () => { const h = new Date().getHours(); return h >= 18 || h < 6; };
+setInterval(() => { const el = $('.home'); if (el) el.classList.toggle('night', isNight()); }, 60e3);
 
 // 這株該澆水或該施肥了（總覽切換鈕的紅點用）
 const plantDue = x => { const w = waterInfo(x), f = fertInfo(x); return !!(w.due && w.last) || !!f.hot; };
@@ -321,7 +327,7 @@ function bgPan(el, still) {   // still：只套用位置、不能拖（兩株排
       g = { x0: x, y0: y, s0: s, d0: d, mx, my }; }
     else g = null; };
   const local = e => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  el.addEventListener('pointerdown', e => { if (e.target.closest('button,select,a,input')) return; pts.set(e.pointerId, local(e)); el.setPointerCapture(e.pointerId); snap(); });
+  el.addEventListener('pointerdown', e => { if (e.target.closest('button,select,a,input,.hsw')) return; pts.set(e.pointerId, local(e)); el.setPointerCapture(e.pointerId); snap(); });
   el.addEventListener('pointermove', e => { if (!pts.has(e.pointerId) || !g) return; pts.set(e.pointerId, local(e)); const v = [...pts.values()];
     if (v.length === 1) { x = g.x0 + v[0].x - g.px; y = g.y0 + v[0].y - g.py; }
     else { const [a, c] = v, d = Math.hypot(a.x - c.x, a.y - c.y), mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2;
