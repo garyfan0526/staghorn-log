@@ -519,7 +519,7 @@ function renderPhoto(p) {
   $('#view').innerHTML = `<div class="pg">
     <div class="hd"><div style="display:flex;align-items:center"><button class="back" id="back">‹</button><div><div class="t">${md(ph.takenAt)} 分析</div><div class="s">${prev ? `跟 ${md(prev.takenAt)} 比較` : ph.kind === '芽點' ? '芽點近照' : '整株'}${ph.by ? '・' + esc(ph.by) + ' 拍' : ''}</div></div></div>${a ? `<span class="pill ${healthCls(a.health)}">${esc(a.health)}</span>` : ''}</div>
     ${cmp}${body}
-    <div class="acts"><button class="btn ghost" id="cd">改日期</button><button class="btn ghost" id="ck">改種類</button>${S.plants.length > 1 ? `<button class="btn ghost" id="cpm">改植物</button>` : ''}${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
+    <div class="acts"><button class="btn ghost" id="cd">改日期</button><button class="btn ghost" id="ck">改種類</button>${S.plants.length > 1 ? `<button class="btn ghost" id="cpm">改植物</button>` : ''}${photosOf(ph.plantId, ph.kind).some(x => x.id !== ph.id) && !notPlant(ph) ? `<button class="btn ghost" id="cra">重新對位</button>` : ''}${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
   $('#back').onclick = () => go('timeline');
   const c = $('#cmp');
   if (c) {
@@ -575,6 +575,26 @@ function renderPhoto(p) {
       try { await Api.updatePhoto(ph); render(); if (Api.remote()) await reanalyze(); else toast('已改種類'); }
       catch (e) { ph.kind = old; toast(e.message, 4000, true); render(); }
     };
+  };
+  // 重新對位：這一張重新疊對照照片對一次（先自動對位，可再手動調），完成後換圖、分析結果保留
+  if ($('#cra')) $('#cra').onclick = async () => {
+    const others = photosOf(ph.plantId, ph.kind).filter(x => x.id !== ph.id);
+    const g0 = ghostFor(ph.plantId, ph.kind);
+    let ref = g0 && g0.id !== ph.id ? g0 : others.find(x => x.takenAt < ph.takenAt) || others[0];
+    toast('<span class="spin"></span>讀取照片…', 0);
+    let img;
+    try { img = await loadCors(pxSrc(ph, 1200)); } catch (e) { return toast('照片讀不到', 2500, true); }
+    toast('', 1);
+    openAlign(img, ph.kind, ph.takenAt, {
+      ghost: ref, title: `重新對位 ${md(ph.takenAt)}`, single: true,
+      pickRef: cb => pickPhoto(others, ref.id, x => { ref = x; cb(x); }),
+      onStop: () => closeOverlay(),
+      onDone: async d => {
+        if (!d) return closeOverlay();
+        toast('<span class="spin"></span>儲存中…', 0);
+        try { await Api.replaceImage(ph, d); closeOverlay(); toast('已重新對位'); render(); }
+        catch (e) { toast(e.message, 4000, true); }
+      } });
   };
   $('#del').onclick = async () => {
     if (!confirm('刪除這張照片？（雲端硬碟的檔案會進垃圾桶，30 天內可還原）')) return;
@@ -1143,7 +1163,7 @@ const pxSrc = (ph, w) => ph.imageId ? `https://lh3.googleusercontent.com/d/${enc
 function loadCors(src) {
   return new Promise((ok, fail) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => fail(new Error('img')); i.src = src; });
 }
-function edgeMap(img, W, H) {   // 畫成 W×H（3:4、cover 置中）→「板子＋水苔」棕色程度圖（避開花崗石牆、磚縫這種重複紋路）
+function edgeMap(img, W, H) {   // 畫成 W×H（3:4、cover 置中）→「板子」橘棕色程度圖（色相約 24°、飽和度高；水苔偏黃綠、花崗石牆、磚縫都會被壓掉）
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d', { willReadFrequently: true }), iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   const k = Math.max(W / iw, H / ih);
@@ -1151,47 +1171,55 @@ function edgeMap(img, W, H) {   // 畫成 W×H（3:4、cover 置中）→「板�
   const d = x.getImageData(0, 0, W, H).data, e = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) {
     const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    const sat = (mx - mn) / (mx + 1);
-    e[i] = r > g && g >= b * .85 && mx > 50 ? Math.min(1, Math.max(0, (r - b - 25) / 60)) * Math.min(1, sat / .3) : 0;
+    if (mx <= 50) continue;
+    const sat = (mx - mn) / (mx + 1), hue = ((Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180 / Math.PI) + 360) % 360;
+    e[i] = Math.max(0, 1 - Math.abs(hue - 24) / 16) * Math.min(1, Math.max(0, (sat - .25) / .25));
   }
   return e;
 }
+// 找出「新照片 → 參考照片」的縮放 s、旋轉 r（度）、平移 tx、ty（取景框寬、高的比例），都以框中心為準
 function autoAlign(newImg, refImg, roi) {
-  roi = roi || [.12, .1, .88, .9];   // [x1, y1, x2, y2]，0–1
-  const lv = [[48, 64], [96, 128], [192, 256]].map(([W, H]) => {
-    const R = edgeMap(refImg, W, H), N = edgeMap(newImg, W, H), idx = [];
-    for (let y = Math.max(1, Math.floor(roi[1] * H)); y < Math.min(H - 1, Math.ceil(roi[3] * H)); y++)
-      for (let x = Math.max(1, Math.floor(roi[0] * W)); x < Math.min(W - 1, Math.ceil(roi[2] * W)); x++) idx.push(y * W + x);
-    let m = 0; idx.forEach(i => m += R[i]); m /= idx.length;
-    let v = 0; const rv = new Float32Array(idx.length); idx.forEach((i, j) => { rv[j] = R[i] - m; v += rv[j] * rv[j]; });
-    return { W, H, N, idx, rv, rn: Math.sqrt(v) || 1 };
-  });
-  const score = (L, s, tx, ty) => {   // 新圖套用變換後，跟參考圖在 ROI 內的相關係數
-    const { W, H, N, idx, rv, rn } = L, cx = W / 2, cy = H / 2, ox = tx * W, oy = ty * H;
-    let sa = 0, saa = 0, sar = 0, n = idx.length;
+  roi = roi || [.08, .05, .92, .95];   // [x1, y1, x2, y2]，0–1
+  const cache = {};
+  const level = (W, H, step) => {
+    const key = W + ':' + step;
+    if (cache[key]) return cache[key];
+    const R = cache['R' + W] || (cache['R' + W] = edgeMap(refImg, W, H)), N = cache['N' + W] || (cache['N' + W] = edgeMap(newImg, W, H)), px = [], py = [], rv = [];
+    for (let y = Math.max(1, Math.floor(roi[1] * H)); y < Math.min(H - 1, Math.ceil(roi[3] * H)); y += step)
+      for (let x = Math.max(1, Math.floor(roi[0] * W)); x < Math.min(W - 1, Math.ceil(roi[2] * W)); x += step) { px.push(x); py.push(y); rv.push(R[y * W + x]); }
+    let m = 0; rv.forEach(v => m += v); m /= rv.length;
+    let v = 0; for (let j = 0; j < rv.length; j++) { rv[j] -= m; v += rv[j] * rv[j]; }
+    return (cache[key] = { W, H, N, px, py, rv, rn: Math.sqrt(v) || 1 });
+  };
+  const score = (L, s, r, tx, ty) => {   // 新圖套用變換後，跟參考圖在 ROI 內的相關係數
+    const { W, H, N, px, py, rv, rn } = L, cx = W / 2, cy = H / 2, ox = tx * W, oy = ty * H;
+    const c = Math.cos(r * Math.PI / 180) / s, sn = Math.sin(r * Math.PI / 180) / s;
+    let sa = 0, saa = 0, sar = 0; const n = px.length;
     for (let j = 0; j < n; j++) {
-      const i = idx[j], px = i % W, py = (i - px) / W;
-      const qx = Math.round((px - cx - ox) / s + cx), qy = Math.round((py - cy - oy) / s + cy);
+      const X = px[j] - cx - ox, Y = py[j] - cy - oy;
+      const qx = Math.round(c * X + sn * Y + cx), qy = Math.round(-sn * X + c * Y + cy);
       const a = qx >= 0 && qy >= 0 && qx < W && qy < H ? N[qy * W + qx] : 0;
       sa += a; saa += a * a; sar += a * rv[j];
     }
     const va = saa - sa * sa / n;
     return va > 0 ? sar / (Math.sqrt(va) * rn) : -1;
   };
-  let best = { s: 1, tx: 0, ty: 0, score: -2 };
-  const L0 = lv[0];
+  let best = { s: 1, r: 0, tx: 0, ty: 0, score: -2 };
+  const L0 = level(48, 64, 1);
   for (let s = .6; s <= 1.67; s *= 1.035)
     for (let dy = -20; dy <= 20; dy++) for (let dx = -15; dx <= 15; dx++) {
-      const sc = score(L0, s, dx / L0.W, dy / L0.H);
-      if (sc > best.score) best = { s, tx: dx / L0.W, ty: dy / L0.H, score: sc };
+      const sc = score(L0, s, 0, dx / L0.W, dy / L0.H);
+      if (sc > best.score) best = { s, r: 0, tx: dx / L0.W, ty: dy / L0.H, score: sc };
     }
-  [[lv[1], 1.012], [lv[2], 1.004]].forEach(([L, st]) => {
-    const b0 = { ...best }; best.score = -2;
-    for (let k = -3; k <= 3; k++) { const s = b0.s * Math.pow(st, k);
-      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-        const tx = b0.tx + dx / L.W, ty = b0.ty + dy / L.H, sc = score(L, s, tx, ty);
-        if (sc > best.score) best = { s, tx, ty, score: sc };
-      } }
+  // 逐層細修：縮放、旋轉、平移一起找（解析度越高、步距越小）
+  [[96, 128, 1, 1.012, 1.5], [96, 128, 1, 1.008, .75], [192, 256, 1, 1.006, .4], [192, 256, 1, 1.003, .2], [384, 512, 2, 1.002, .1], [384, 512, 2, 1.001, .05]].forEach(([W, H, step, st, rs]) => {
+    const L = level(W, H, step), b0 = { ...best }; best.score = -2;
+    for (let k = -2; k <= 2; k++) { const s = b0.s * Math.pow(st, k);
+      for (let q = -2; q <= 2; q++) { const r = b0.r + q * rs;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const tx = b0.tx + dx / W, ty = b0.ty + dy / H, sc = score(L, s, r, tx, ty);
+          if (sc > best.score) best = { s, r, tx, ty, score: sc };
+        } } }
   });
   return best;
 }
@@ -1209,13 +1237,13 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
   let ghost = opt ? opt.ghost : ghostOf(kind);
   const op = +(localStorage.getItem('staghorn.ghost') || 0.42);
   showOverlay(`<div class="al">
-    <div class="ttl"><button class="skip" id="aSkip">${opt ? '結束' : '跳過'}</button><div class="t">${opt ? opt.title : '對位'}</div><button class="ok" id="aOk">完成</button></div>
+    <div class="ttl"><button class="skip" id="aSkip">${opt ? (opt.single ? '取消' : '結束') : '跳過'}</button><div class="t">${opt ? opt.title : '對位'}</div><button class="ok" id="aOk">完成</button></div>
     <div class="stage" id="stg"><img class="nw" id="nw" src="${img.src}" alt=""><img class="gh" id="agh" src="${ghost ? imgSrc(ghost) : ''}" style="opacity:${ghost ? op : 0}" alt=""><div class="grid"></div><div id="abdw">${bdSvg(bdOf(ghost))}</div><div class="crop"></div>
       <button class="rs" id="aRs"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></button><button class="rs au" id="aAu">自動對位</button></div>
     <div class="ctl">
       <div class="sl"><button class="gsel lb" id="agsel">${ghost ? (opt ? '基準 ' : '') + md(ghost.takenAt) + ' ▾' : '—'}</button><input type="range" id="aOp" min="0" max="0.8" step="0.02" value="${op}"><span id="aOpv">${Math.round(op * 100)}%</span><button class="gsel" id="abdb">框</button></div>
-      <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.5" value="0"><span id="aRotv">0°</span></div>
-      ${opt ? `<div class="sl nx"><button class="gsel" id="aNext">跳過這張</button><span id="aProg">${opt.prog}</span></div>` : `<div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
+      <div class="sl"><span class="lb">旋轉</span><input type="range" id="aRot" min="-15" max="15" step="0.1" value="0"><span id="aRotv">0°</span></div>
+      ${opt ? (opt.single ? '' : `<div class="sl nx"><button class="gsel" id="aNext">跳過這張</button><span id="aProg">${opt.prog}</span></div>`) : `<div class="sl"><span class="lb">日期</span><input type="date" id="aDate" class="dt-in" value="${takenAt.slice(0, 10)}" max="${today()}"></div>
       <div class="typ">${['整株', '芽點'].map(k => `<button class="${k === kind ? 'on' : ''}" data-k="${k}">${k === '芽點' ? '芽點近照' : k}</button>`).join('')}</div>`}
     </div></div>`);
   const stg = $('#stg'), nw = $('#nw');
@@ -1250,7 +1278,7 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
       await new Promise(r => setTimeout(r, 30));
       const r = await autoAlignTo(img, ghost);
       if (r.score < .2) toast('沒對到，請手動對位', 2500, true);
-      else { Object.assign(T, { x: r.tx * sw, y: r.ty * sh, s: r.s, r: 0 }); $('#aRot').value = 0; $('#aRotv').textContent = '0°'; apply(); }
+      else { const rr = Math.round(r.r * 10) / 10; Object.assign(T, { x: r.tx * sw, y: r.ty * sh, s: r.s, r: rr }); $('#aRot').value = rr; $('#aRotv').textContent = (rr > 0 ? '+' : '') + rr + '°'; apply(); }
     } catch (e) { toast('沒對到，請手動對位', 2500, true); }
     b.classList.remove('busy');
   };
@@ -1279,7 +1307,7 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
   if (opt) {
     $('#aOk').onclick = () => { const same = !T.x && !T.y && T.s === 1 && !T.r; opt.onDone(same ? null : out(T)); };
     $('#aSkip').onclick = () => opt.onStop();
-    $('#aNext').onclick = () => opt.onDone(null);
+    if ($('#aNext')) $('#aNext').onclick = () => opt.onDone(null);
     return;
   }
   $('#aOk').onclick = () => { const d = out(T), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w, aligned: ghost ? 'done' : '' }); };
