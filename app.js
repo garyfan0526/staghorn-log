@@ -391,7 +391,7 @@ function renderTimeline(p) {
     if (it.t === 'p') {
       const ph = it.o, a = anaOf(ph);
       const txt = a ? esc(a.summary) : notPlant(ph) ? '這張照片裡沒有鹿角蕨' : ph.status === 'queued' || ph.status === 'new' ? '排隊分析中' : ph.status === 'error' ? '分析失敗' : '未分析';
-      html += `<div class="ti"><div class="dt">${md(ph.takenAt)}${ph.kind === '芽點' ? '・芽點近照' : ''}</div><button class="bx" data-ph="${ph.id}"><img src="${imgSrc(ph, 200)}" loading="lazy" alt=""><p>${txt}${a ? `<br><span class="tag ${tagCls(a.health)}">${esc(a.health)}</span>` : ''}</p></button></div>`;
+      html += `<div class="ti"><div class="dt">${md(ph.takenAt)}${ph.kind === '芽點' ? '・芽點近照' : ''}</div><div class="sw"><button class="swd" data-del="${ph.id}">刪除</button><button class="bx" data-ph="${ph.id}"><img src="${imgSrc(ph, 200)}" loading="lazy" alt=""><p>${txt}${a ? `<br><span class="tag ${tagCls(a.health)}">${esc(a.health)}</span>` : ''}</p></button></div></div>`;
     } else {
       const l = it.o;
       html += `<div class="ti ${l.type === '施肥' ? 'fert' : 'log'}"><div class="dt">${md(l.date)}</div><div class="ev">${esc(l.type)}${l.note ? '・' + esc(l.note) : ''}</div></div>`;
@@ -403,10 +403,37 @@ function renderTimeline(p) {
     .map(([k, xs]) => `<button class="lpb" data-lapse="${k}"><span class="st"><img src="${imgSrc(xs[xs.length - 1], 400)}" alt=""><img src="${imgSrc(xs[0], 400)}" alt=""><i>▶</i></span><span class="tx">${k === '芽點' ? '芽點近照' : '整株'}<small>${xs.length} 張</small></span></button>`).join('');
   $('#view').innerHTML = `<div class="pg"><div class="hd"><div class="t">時間軸</div><span class="s">${phs.length} 張照片・${lgs.length} 次照顧</span>${lapse ? `<button class="rea" id="rea">舊照片對位</button>` : ''}</div>
     ${lapse ? `<div class="card lpc">${lapse}</div>` : ''}${chart}${items.length ? `<div class="tl">${html}</div>` : `<div class="empty">還沒有紀錄</div>`}${SIG}</div>`;
-  $('#view').querySelectorAll('[data-ph]').forEach(b => b.onclick = () => go('photo', { photoId: b.dataset.ph }));
+  $('#view').querySelectorAll('[data-ph]').forEach(b => b.onclick = () => { if (b.dataset.sw) return; go('photo', { photoId: b.dataset.ph }); });
+  bindSwipe($('#view'), async id => {
+    if (!confirm('刪除這張照片？（雲端硬碟的檔案會進垃圾桶，30 天內可還原）')) return false;
+    try { await Api.deletePhoto(id); toast('已刪除'); renderTimeline(p); return true; } catch (e) { toast(e.message, 4000, true); return false; }
+  });
   $('#view').querySelectorAll('[data-lapse]').forEach(b => b.onclick = () => openLapse(p, b.dataset.lapse));
   if ($('#rea')) $('#rea').onclick = () => realignOld(p);
   $('#view').querySelectorAll('[data-mo]').forEach(b => b.onclick = () => { const s = S.tlOpen.set, m = b.dataset.mo; s.has(m) ? s.delete(m) : s.add(m); renderTimeline(p); });
+}
+
+// 時間軸卡片左滑露出刪除鍵（像 iPhone 簡訊）；一次只開一張，點卡片或往右滑收回
+function bindSwipe(root, onDel) {
+  const W = 84, close = sw => { const b = sw.querySelector('.bx'); b.style.transform = ''; delete b.dataset.sw; sw.classList.remove('open'); };
+  const closeAll = except => root.querySelectorAll('.sw.open').forEach(sw => sw !== except && close(sw));
+  root.querySelectorAll('.sw').forEach(sw => {
+    const b = sw.querySelector('.bx');
+    let x0 = 0, y0 = 0, base = 0, dx = 0, mode = '';
+    b.addEventListener('touchstart', e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; base = sw.classList.contains('open') ? -W : 0; dx = 0; mode = ''; closeAll(sw); }, { passive: true });
+    b.addEventListener('touchmove', e => {
+      const t = e.touches[0], mx = t.clientX - x0, my = t.clientY - y0;
+      if (!mode) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; mode = Math.abs(mx) > Math.abs(my) ? 'h' : 'v'; if (mode === 'h') sw.classList.add('drag'); }
+      if (mode !== 'h') return;
+      e.preventDefault(); dx = Math.min(0, Math.max(-W * 1.4, base + mx)); b.style.transform = `translateX(${dx}px)`;
+    }, { passive: false });
+    b.addEventListener('touchend', () => {
+      sw.classList.remove('drag'); if (mode !== 'h') return;
+      if (dx < -W / 2) { b.style.transform = `translateX(${-W}px)`; sw.classList.add('open'); b.dataset.sw = '1'; } else close(sw);
+    });
+    b.addEventListener('click', e => { if (sw.classList.contains('open')) { e.stopImmediatePropagation(); close(sw); } }, true);
+    sw.querySelector('.swd').onclick = async () => { if (!(await onDel(sw.querySelector('.swd').dataset.del))) close(sw); };
+  });
 }
 
 /* ④-1 縮時播放：同一種照片（整株／芽點近照）依日期淡入淡出，畫在 canvas 上（存影片＝錄這個 canvas，全部在手機上做） */
