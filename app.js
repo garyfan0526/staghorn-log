@@ -409,7 +409,7 @@ function renderTimeline(p) {
     try { await Api.deletePhoto(id); toast('已刪除'); renderTimeline(p); return true; } catch (e) { toast(e.message, 4000, true); return false; }
   });
   $('#view').querySelectorAll('[data-lapse]').forEach(b => b.onclick = () => openLapse(p, b.dataset.lapse));
-  if ($('#rea')) $('#rea').onclick = () => realignOld(p);
+  if ($('#rea')) $('#rea').onclick = () => realignOld();
   $('#view').querySelectorAll('[data-mo]').forEach(b => b.onclick = () => { const s = S.tlOpen.set, m = b.dataset.mo; s.has(m) ? s.delete(m) : s.add(m); renderTimeline(p); });
 }
 
@@ -1240,13 +1240,22 @@ function findMoss(d, W, H) {
   };
   /* B 木板：溝槽角度轉正後，找上緣和左右緣 */
   const rotW = tilt((x, y, i) => wood[i] > .35), c0 = Math.cos(rotW * Math.PI / 180), s0 = Math.sin(rotW * Math.PI / 180);
+  const has = (u, v) => { const x = Math.round(c0 * (u - W / 2) - s0 * (v - H / 2) + W / 2), y = Math.round(s0 * (u - W / 2) + c0 * (v - H / 2) + H / 2); return x >= 0 && y >= 0 && x < W && y < H && cls[y * W + x] > 0; };
   const get = (u, v) => { const x = Math.round(c0 * (u - W / 2) - s0 * (v - H / 2) + W / 2), y = Math.round(s0 * (u - W / 2) + c0 * (v - H / 2) + H / 2); return x < 0 || y < 0 || x >= W || y >= H ? 0 : wood[y * W + x]; };
   const S = new Float32Array((W + 1) * (H + 1));
   for (let y = 0; y < H; y++) { let q = 0; for (let x = 0; x < W; x++) { q += get(x, y); S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + q; } }
   const box = (x0, y0, x1, y1) => { x0 = Math.max(0, Math.round(x0)); y0 = Math.max(0, Math.round(y0)); x1 = Math.min(W, Math.round(x1)); y1 = Math.min(H, Math.round(y1)); return x1 <= x0 || y1 <= y0 ? 0 : (S[y1 * (W + 1) + x1] - S[y0 * (W + 1) + x1] - S[y1 * (W + 1) + x0] + S[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0)); };
+  const HX = [.34, .66], HY = .245;
   let b = { v: -9 };
-  const tryB = (x, y, w) => { const e = w * .06, h = w * .42, v = 2 * (box(x, y, x + e, y + h) - 1.5 * box(x - 2 * e, y, x, y + h) + box(x + w - e, y, x + w, y + h) - 1.5 * box(x + w, y, x + w + 2 * e, y + h)) + 2 * (box(x, y, x + w * .35, y + e) - box(x, y - e, x + w * .35, y)) + box(x, y, x + w * .35, y + w * .2); if (v > b.v) b = { v, x, y, w }; };
-  for (let w = W * .25; w < W * .95; w += W / 60) for (let x = -W * .08; x + w < W * 1.08; x += W / 90) for (let y = 0; y < H * .5; y += H / 100) tryB(x, y, w);
+// 木板上的兩個孔（在板寬 .34、.66，上緣往下 .234 倍板寬）：近照常把上緣切掉，靠孔定高低
+  const hole = (x, y, w) => { const a = w * .02, b = w * .055; return box(x - b, y - b, x - a * 1.4, y + b) + box(x + a * 1.4, y - b, x + b, y + b) - 2 * box(x - a, y - a, x + a, y + a); };
+  const tryB = (x, y, w) => {
+    const e = w * .06, h = w * .42, q = x + w * .17;
+    const top = has(q, y - e * .7) && has(q, y + 1) ? 2 * (box(x, y, x + w * .35, y + e) - box(x, y - e, x + w * .35, y)) : .7;
+    const v = 2 * (box(x, y, x + e, y + h) - 1.5 * box(x - 2 * e, y, x, y + h) + box(x + w - e, y, x + w, y + h) - 1.5 * box(x + w, y, x + w + 2 * e, y + h)) + top + box(x, y, x + w * .35, y + w * .2) + .8 * (hole(x + w * HX[0], y + w * HY, w) + hole(x + w * HX[1], y + w * HY, w));
+    if (v > b.v) b = { v, x, y, w };
+  };
+  for (let w = W * .38; w < W * .95; w += W / 60) for (let x = -W * .08; x + w < W * 1.08; x += W / 90) for (let y = -w * .2; y < H * .5; y += H / 100) tryB(x, y, w);
   for (const st of [3, 1]) { const z = { ...b }; for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) for (let k = -4; k <= 4; k++) tryB(z.x + i * st, z.y + j * st, z.w + k * st); }
   /* A 水苔球 */
   const at = (x, y) => { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= W || y >= H ? 0 : cls[y * W + x]; };
@@ -1288,7 +1297,7 @@ function findMoss(d, W, H) {
     if (F && Math.abs(F.r / m.r - 1) < .25) { Object.assign(m, F); m.n = P.length; }
   }
   if (m.v > 0) Object.assign(m, fit(m.cx, m.cy, m.r));
-  const qm = m.dk > .4 && m.inn > .6 ? m.v / 2 : 0, qw = b.v / 3.2;   // 兩種各自的把握程度，取高的
+  const qm = m.dk > .4 && m.inn > .6 ? m.v / 2 : 0, qw = b.v / 4.6;   // 兩種各自的把握程度，取高的
   if (qm > qw && qm > .85) {
     const rot = tilt((x, y, i) => { const q = Math.hypot(x - m.cx, y - m.cy) / m.r; return cls[i] > 2 && q > 1.03 && Math.abs(x - m.cx) < 1.08 * m.r && y > m.cy - 1.6 * m.r && y < m.cy + 1.3 * m.r; });
     return { cx: m.cx, cy: m.cy, r: m.r, rot };
@@ -1393,39 +1402,59 @@ function openAlign(img, kind, takenAt, opt) {   // opt：舊照片重新對位 {
   $('#aSkip').onclick = () => { const d = out({ x: 0, y: 0, s: 1, r: 0 }), w = when(); closeOverlay(); savePhoto({ kind, data: d, takenAt: w }); };
 }
 
-/* 舊照片重新對位：逐張檢查水苔有沒有在圓圈上，沒對準的才列出來，逐張確認 */
-// 跳過的照片記在後端 aligned 欄（skip），所有手機共用，下次不再出現；對準的下次檢查會自動略過
-// 疊影＝拍照疊影選的那張（預設最新一張），先對好它，後面的才有得比；對位畫面左下「基準 ▾」可以改
+/* 舊照片重新對位：一次自動對好全部，沒把握的最後才逐張手動 */
+// 跳過的照片記在後端 aligned 欄（skip），所有手機共用，下次不再出現；已對準的檢查後自動略過
 // 按過「完成」的照片記在這支手機，之後不再列出（手動微調過的也算對好）
 const gdList = () => { try { return JSON.parse(localStorage.getItem('staghorn.gdok') || '[]'); } catch (e) { return []; } };
 const gdOk = h => localStorage.setItem('staghorn.gdok', JSON.stringify([...gdList(), h].slice(-600)));
 const offGuide = r => !r || Math.abs(r.s - 1) > .03 || Math.abs(r.r) > 1.5 || Math.hypot(r.tx, r.ty * 4 / 3) > .02;
-async function realignOld(p) {
-  const ref = {}, all = [], jobs = [], ok = new Set(gdList());
-  ['整株', '芽點'].forEach(k => { ref[k] = ghostFor(p.id, k); if (ref[k]) [ref[k], ...photosOf(p.id, k).filter(x => x.id !== ref[k].id)].forEach(x => { if (x.aligned !== 'skip' && !ok.has(x.imageHash)) all.push([k, x]); }); });
-  for (let j = 0; j < all.length; j++) {
-    toast(`<span class="spin"></span>檢查照片 ${j + 1} / ${all.length}`, 0);
-    try { const im = await loadCors(pxSrc(all[j][1], 450)); if (offGuide(autoAlign(im, all[j][0]))) jobs.push(all[j]); } catch (e) { /* 讀不到就略過 */ }
+// 對位後再量一次還有沒有偏：偏太多＝這張沒把握，留給使用者手動
+const unsure = r => !r || Math.abs(r.s - 1) > .04 || Math.abs(r.r) > 2 || Math.hypot(r.tx, r.ty * 4 / 3) > .03;
+function warpTo(img, r) {   // 套用 autoAlign 的結果，輸出 1200×1600
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 1600;
+  const x = c.getContext('2d'), iw = img.naturalWidth, ih = img.naturalHeight, k = Math.max(1200 / iw, 1600 / ih) * r.s;
+  x.fillStyle = '#000'; x.fillRect(0, 0, 1200, 1600); x.imageSmoothingQuality = 'high';
+  x.translate(600 + r.tx * 1200, 800 + r.ty * 1600); x.rotate(r.r * Math.PI / 180); x.scale(k, k); x.drawImage(img, -iw / 2, -ih / 2);
+  return c;
+}
+async function realignOld() {   // 所有植株一次做完；中途結束，下次從沒對好的繼續
+  const all = [], hand = [], ok = new Set(gdList());
+  S.plants.forEach(p => ['整株', '芽點'].forEach(k => photosOf(p.id, k).forEach(x => { if (x.aligned !== 'skip' && !ok.has(x.imageHash)) all.push([p, k, x]); })));
+  if (!all.length) return toast('舊照片都對過了', 2500);
+  let stop = false, n = 0, bad = 0, lock = null;
+  showOverlay(`<div class="sheet-bg"><div class="sheet"><h3>舊照片對位</h3><div class="rp"><i id="rpB"></i></div><div class="rpt" id="rpT">0 / ${all.length}</div><div class="row2"><button class="btn ghost" id="rpX">結束</button></div></div></div>`);
+  $('#rpX').onclick = () => { stop = true; $('#rpX').disabled = true; $('#rpT').textContent = '結束中…'; };
+  try { lock = await navigator.wakeLock.request('screen'); } catch (e) { /* 不支援就算了 */ }
+  for (let j = 0; j < all.length && !stop; j++) {
+    const [p, k, ph] = all[j];
+    try {
+      const r0 = autoAlign(await loadCors(pxSrc(ph, 450)), k);
+      if (offGuide(r0)) {
+        const img = r0 && await loadCors(pxSrc(ph, 1200)), r = img && autoAlign(img, k), c = r && warpTo(img, r);
+        if (!c || unsure(autoAlign(c, k))) hand.push(all[j]);
+        else { await Api.replaceImage(ph, c.toDataURL('image/jpeg', .9)); n++; }
+      }
+      bad = 0;
+    } catch (e) { if (++bad >= 3) { toast(e.message, 4000, true); break; } }   // 連續失敗 3 張（多半是斷線）就停
+    if (!stop) { $('#rpB').style.width = (j + 1) / all.length * 100 + '%'; $('#rpT').textContent = `${j + 1} / ${all.length}`; }
   }
-  if (!jobs.length) return toast('舊照片都對過了', 2500);
-  let n = 0, msg = '';
-  for (let j = 0; j < jobs.length; j++) {
-    const [k, ph] = jobs[j];
-    toast(`${msg}<span class="spin"></span>讀取下一張…`, 0);
-    let img;
-    try { img = await loadCors(pxSrc(ph, 1200)); } catch (e) { toast('照片讀不到，跳過', 1500, true); continue; }
-    toast(msg || '', msg ? 1500 : 1);
+  if (lock) lock.release().catch(() => {});
+  // 沒把握的逐張手動
+  for (let j = 0; j < hand.length && !stop && bad < 3; j++) {
+    const [p, k, ph] = hand[j], others = photosOf(p.id, k).filter(x => x.id !== ph.id);
+    let img, ref = others[0];
+    try { img = await loadCors(pxSrc(ph, 1200)); } catch (e) { continue; }
     const r = await new Promise(res => openAlign(img, k, ph.takenAt, {
-      ghost: ref[k].id === ph.id ? null : ref[k], title: `${k === '芽點' ? '芽點' : '整株'} ${md(ph.takenAt)}`, prog: `${j + 1} / ${jobs.length}`,
-      pickRef: cb => pickPhoto(photosOf(p.id, k).filter(x => x.id !== ph.id), ref[k].id, g => { ref[k] = g; localStorage.setItem(ghostKey(p.id, k), g.id); cb(g); }),
+      ghost: ref, title: `${S.plants.length > 1 ? esc(p.name) + ' ' : ''}${md(ph.takenAt)}`, prog: `${j + 1} / ${hand.length}`,
+      pickRef: cb => pickPhoto(others, ref.id, g => { ref = g; cb(g); }),
       onDone: d => res({ d }), onStop: () => res({ stop: true }) }));
     if (r.stop) break;
-    if (!r.d) { Api.markAligned(ph, 'skip').catch(() => {}); msg = `已跳過 ${md(ph.takenAt)}<br>`; continue; }
+    if (!r.d) { Api.markAligned(ph, 'skip').catch(() => {}); continue; }
     toast('<span class="spin"></span>儲存中…', 0);
-    try { await Api.replaceImage(ph, r.d); if (ref[k].id === ph.id) ref[k] = S.photos.find(x => x.id === ph.id) || ref[k]; n++; msg = `✓ ${md(ph.takenAt)} 已對好<br>`; } catch (e) { toast(e.message, 4000, true); break; }
+    try { await Api.replaceImage(ph, r.d); n++; toast('', 1); } catch (e) { bad = 3; toast(e.message, 4000, true); }
   }
   closeOverlay();
-  toast(n ? `已重新對位 ${n} 張` : '沒有改動', 2500);
+  if (bad < 3) toast(n ? `已重新對位 ${n} 張` : '沒有改動', 2500);
   render();
 }
 

@@ -379,3 +379,8 @@ button.mo{width:calc(100% + 22px);text-align:left}
 .sw .swd{position:absolute;right:0;top:0;bottom:0;width:84px;background:var(--red);color:#fff;border:0;font-family:var(--serif);font-weight:700;font-size:15px;letter-spacing:.08em}
 .sw .bx{z-index:1;touch-action:pan-y;transition:transform .22s ease}
 .sw.drag .bx{transition:none}
+.sw:not(.drag):not(.open) .swd{visibility:hidden;transition:visibility 0s .22s}
+/* 舊照片對位進度 */
+.rp{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.rp i{display:block;height:100%;width:0;background:var(--g);transition:width .3s}
+.rpt{text-align:center;color:var(--mute);font-size:14px;margin-top:10px}
