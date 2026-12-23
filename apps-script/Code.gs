@@ -329,26 +329,28 @@ function countShields_(imageB64, deadline) {
 function shieldPrior_(photos, ph) {
   return photos.filter(x => x.plantId === ph.plantId && x.id !== ph.id && x.analysis && (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
     .sort((a, b) => a.takenAt < b.takenAt ? 1 : a.takenAt > b.takenAt ? -1 : a.createdAt < b.createdAt ? 1 : -1)
-    .map(x => { try { const a = JSON.parse(x.analysis); return a.notPlant ? null : { seen: a.shieldSeen, manual: a.manual && a.manual.shieldCount }; } catch (e) { return null; } }).filter(Boolean);
+    .map(x => { try { const a = JSON.parse(x.analysis); return a.notPlant ? null : { seen: a.shieldSeen, final: a.shieldCount, manual: a.manual && a.manual.shieldCount }; } catch (e) { return null; } }).filter(Boolean);
 }
-// 最近 5 張（含這張）至少有 2 張看到的片數；主人改過的數字優先，多出來要 2 張、少掉要連續 5 張都看到才改
+// 最近 5 張（含這張）至少 2 張看到才往上加；要連續 5 張都比較少才往下降；主人改過的數字優先
 function shieldFinal_(n, prior) {
-  const m = prior.findIndex(x => x.manual >= 0), base = m >= 0 ? prior[m].manual : -1;
+  const m = prior.findIndex(x => x.manual >= 0), last = (m >= 0 ? prior.slice(0, m) : prior).find(x => x.final >= 0);
+  const base = last ? last.final : m >= 0 ? prior[m].manual : -1;   // 目前的片數
   const seen = [n].concat((m >= 0 ? prior.slice(0, m) : prior).filter(x => x.seen >= 0).map(x => x.seen)).slice(0, 5);
-  let v = seen.length > 1 ? seen.slice().sort((a, b) => b - a)[1] : m >= 0 ? base : n;
+  let v = seen.length > 1 ? seen.slice().sort((a, b) => b - a)[1] : base >= 0 ? base : n;
   if (v < base && (seen.length < 5 || seen.some(x => x >= base))) v = base;
   return v || (base === 0 ? 0 : -1);
 }
-// 手動：在編輯器執行，把 12/7 以後的舊照片重新數營養葉（其他分析不動；中斷再執行會接著做）
+// 手動：在編輯器執行，把 12/7 以後的舊照片重新數營養葉（其他分析不動；數過的不再問 AI，只重算；中斷再執行會接著做）
 function recountShields() {
   const end = Date.now() + 300000;
   const list = readAll_(SH_PHOTO, PHOTO_COLS).filter(x => x.takenAt >= '2026-12-07' && x.status === 'ok' && x.analysis)
     .sort((a, b) => a.takenAt < b.takenAt ? -1 : a.takenAt > b.takenAt ? 1 : a.createdAt < b.createdAt ? -1 : 1);
   for (const x of list) {
     const a0 = JSON.parse(x.analysis);
-    if (a0.notPlant || a0.shieldSeen >= 0) continue;
+    if (a0.notPlant) continue;
+    if (a0.shieldSeen >= 0 && a0.shieldCount === shieldFinal_(a0.shieldSeen, shieldPrior_(readAll_(SH_PHOTO, PHOTO_COLS), x))) continue;
     if (Date.now() > end) { Logger.log('時間到，請再執行一次'); return; }
-    const n = countShields_(imageB64_(x.imageId), end + 30000).length;
+    const n = a0.shieldSeen >= 0 ? a0.shieldSeen : countShields_(imageB64_(x.imageId), end + 30000).length;
     withLock_(() => {   // 重新讀一次再寫，避免蓋掉同時間的修改
       const now = readAll_(SH_PHOTO, PHOTO_COLS), ph = now.find(y => y.id === x.id);
       if (!ph || !ph.analysis) return;
