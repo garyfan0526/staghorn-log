@@ -238,16 +238,18 @@ function analyzePhoto_(id, deadline, opt) {   // opt.noSug：批次重跑時不�
       (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
     .sort((a, b) => a.takenAt < b.takenAt ? 1 : -1).slice(0, 6)
     .map(x => { const a = eff(x); if (!a) return ''; const n = (v, t) => v >= 0 ? `${t} ${v} 片` : `${t}數不清`;
-      return `- ${x.takenAt.slice(0, 10)} ${x.kind === '芽點' ? '芽點近照' : '整株照'}：${n(a.antlerCount, '鹿角葉')}、${n(a.shieldCount, '營養葉')}${a.manual ? '（主人親自數過，這筆是正確的）' : ''}`; })
+      return `- ${x.takenAt.slice(0, 10)} ${x.kind === '芽點' ? '芽點近照' : '整株照'}：${n(a.antlerCount, '鹿角葉')}${a.manual ? '（主人親自數過，這筆是正確的）' : ''}`; })
     .filter(Boolean);
 
-  const prompt = `你是鹿角蕨（Platycerium）的照護助理。請看照片判斷這盆植物的狀況，只回傳 JSON。
+  const makePrompt = sh => `你是鹿角蕨（Platycerium）的照護助理。請看照片判斷這盆植物的狀況，只回傳 JSON。
 
 植物：${plant.name || '鹿角蕨'}${plant.cultivar ? '（' + plant.cultivar + '）' : ''}${days !== '' ? `，入住第 ${days} 天` : ''}，放在${plant.location || '陽台'}。
 這次照片：${ph.takenAt.slice(0, 10)}，${ph.kind === '芽點' ? '芽點近照' : '整株照'}（第 1 張圖）。
-${prev ? `上一張同類照片：${prev.takenAt.slice(0, 10)}（第 2 張圖）。請比較兩張的變化。${prevA ? `上次的判斷：鹿角葉 ${prevA.antlerCount} 片、營養葉 ${prevA.shieldCount} 片；${prevA.summary}` : ''}` : '這是第一張同類照片，沒有可以比較的。'}
+${prev ? `上一張同類照片：${prev.takenAt.slice(0, 10)}（第 2 張圖）。請比較兩張的變化。${prevA ? `上次的判斷：鹿角葉 ${prevA.antlerCount} 片；${prevA.summary}` : ''}` : '這是第一張同類照片，沒有可以比較的。'}
 
-最近幾次的葉片數（新到舊）：
+這張照片的營養葉已經另外數好：${sh.count >= 0 ? sh.count + ' 片' : '看不到'}${sh.list.length ? '（' + sh.list.map(x => `${x.size}：${x.where}`).join('；') + '）' : ''}。文字提到營養葉數量時一律用這個數字；上次的文字若寫得不一樣，以這次為準。
+
+最近幾次的鹿角葉片數（新到舊）：
 ${before.join('\n') || '（沒有）'}
 
 近期照顧紀錄（新到舊）：
@@ -260,9 +262,7 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
 - 營養葉（盾葉）是貼著板子或水苔、圓形或扇形的葉子；鹿角葉（孢子葉）是往外伸的長條形葉子，長大後才會分岔。舊營養葉變褐色乾燥是正常的，濕爛發黑才是問題。
 - 照片太暗、太糊、角度看不到的項目，tag 一律寫「看不清楚」，不要猜。病蟲害只有在照片清楚看到時才判定有問題。
 - antlerCount：數照片裡看得到幾條各自伸出去的長條形綠葉，每一條算 1 片。幼株的鹿角葉常常好幾片一起從芽點長出來、根部擠在一起，看起來像同一片分開，其實是各自獨立的葉子，要分開數；只有同一條葉子在中段或末端分成兩三個尖（像鹿角）時，那條才算 1 片。數完再對照一次：照片裡看到幾個長條葉片的末端，數字通常就差不多是幾片。數不清填 -1。
-- 鹿角葉之間常互相疊住、擋住，照片看不到不代表沒了。「最近幾次的葉片數」裡標「主人親自數過」的是正確答案，以最近那一筆為基準：只有清楚看到芽點冒出一片新的鹿角葉才加，清楚看到有一片枯掉或掉了才減，否則 antlerCount 就填那個數字。
-- shieldCount 只算「綠色、還活著」的營養葉，剛冒出來的綠色小營養葉也算；褐色乾掉的舊營養葉、水苔、板子、標籤都不算。
-- 營養葉長得很慢，通常幾週才多一片。除非照片裡清楚看到一片之前沒有的新營養葉，否則 shieldCount 維持「最近幾次的葉片數」裡最新那一筆的營養葉（有「主人親自數過」的以那筆為準）；不要因為近照拍得近、看起來比較大就多數。近照只拍到局部時，看不到的部分不代表沒了，數字也不要比最近一次少。真的完全看不到營養葉才填 -1。
+- 鹿角葉之間常互相疊住、擋住，照片看不到不代表沒了。「最近幾次的鹿角葉片數」裡標「主人親自數過」的是正確答案，以最近那一筆為基準：只有清楚看到芽點冒出一片新的鹿角葉才加，清楚看到有一片枯掉或掉了才減，否則 antlerCount 就填那個數字。
 - 照片若是在拍營養葉，「新葉」那一項要寫出營養葉的狀況（例如「新營養葉約 2 公分，綠色」）。
 - items 固定五項，k 依序是：新葉、鹿角葉、葉色、芽點、病蟲害。v 是 15 字內的白話描述；tag 只能是：正常、成長、注意、看不清楚、無、補拍近照。
 - health：健康、注意、警告 三選一。
@@ -271,17 +271,20 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
 - suggestion：只有在照片或紀錄有明確依據、需要調整「澆水提醒天數」或「施肥間隔天數」時才填；field 為 waterRemind 或 fertInterval，to 為新的天數，reason 為 30 字內原因。沒有就 field 給空字串、to 給 0。澆水提醒只能 1～14 天、施肥間隔只能 7～60 天。天冷停肥已經由「停肥溫度」自動處理，不要為了停肥或暫停而改施肥間隔。
 - 全部用繁體中文。`;
 
-  const parts = [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: imageB64_(ph.imageId) } }];
+  const img = imageB64_(ph.imageId), parts = [{ text: '' }, { inline_data: { mime_type: 'image/jpeg', data: img } }];
   if (prev && prev.imageId) { try { parts.push({ inline_data: { mime_type: 'image/jpeg', data: imageB64_(prev.imageId) } }); } catch (e) { /* 舊照片不見了就不比 */ } }
   const schema = { type: 'OBJECT', properties: {
     isPlant: { type: 'BOOLEAN' }, health: { type: 'STRING' }, summary: { type: 'STRING' }, advice: { type: 'STRING' },
-    antlerCount: { type: 'INTEGER' }, shieldCount: { type: 'INTEGER' },
+    antlerCount: { type: 'INTEGER' },
     items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { k: { type: 'STRING' }, v: { type: 'STRING' }, tag: { type: 'STRING' } }, required: ['k', 'v', 'tag'] } },
     suggestion: { type: 'OBJECT', properties: { field: { type: 'STRING' }, to: { type: 'INTEGER' }, reason: { type: 'STRING' } } },
-  }, required: ['isPlant', 'health', 'summary', 'advice', 'antlerCount', 'shieldCount', 'items'] };
+  }, required: ['isPlant', 'health', 'summary', 'advice', 'antlerCount', 'items'] };
 
   try {
+    const list = countShields_(img, deadline), count = shieldFinal_(list.length, shieldPrior_(photos, ph));
+    parts[0].text = makePrompt({ list, count });
     let out = gemini_(parts, schema, deadline);
+    out.shieldCount = count; out.shieldSeen = list.length;   // shieldSeen＝這張單獨看到幾片
     if (out.isPlant === false) out = { notPlant: true, summary: '這張照片裡沒有鹿角蕨' };   // 不列入比較、片數、疊影
     delete out.isPlant;
     out.prevId = prev && !out.notPlant ? prev.id : '';
@@ -305,6 +308,59 @@ ${logs.map(l => `- ${l.date} ${l.type}${l.note ? '：' + l.note : ''}`).join('\n
     withLock_(() => upsert_(SH_PHOTO, PHOTO_COLS, ph));
     return { status: ph.status, photo: ph };
   }
+}
+
+// 只數營養葉：另外問一次，不給以前的數字（給了 AI 會照抄），要它逐片列出位置
+function countShields_(imageB64, deadline) {
+  const prompt = `這是一盆鹿角蕨（Platycerium）的照片。你只做一件事：把照片裡「綠色、還活著的營養葉」一片一片列出來。
+
+- 營養葉（盾葉）：貼著水苔或板子長的圓形、腎形葉片，邊緣是圓弧，沒有長柄。
+- 往外伸或下垂的長條形葉子是鹿角葉，不要列。
+- 新的營養葉會從芽點（所有葉子長出來的中心）冒出來，常常直接疊在舊的大片營養葉上面：小很多、顏色較淺、帶白色絨毛，有自己完整的圓弧邊緣。請特別看芽點旁邊，有沒有第二個圓弧邊緣疊在大片上面。看到就分開列，不要跟大片算成同一片。
+- 不要列：芽點本身還沒展開的小突起、鹿角葉的葉柄、褐色乾掉的舊營養葉、水苔、青苔、黑色塑膠網籃、板子、標籤。
+- 同一片葉子被鹿角葉遮成兩塊，只算一片。葉面的皺紋、光影、顏色深淺不同不算另一片。
+- 只列真的看得到的，不確定就不要列。
+
+每一片填 where（在照片裡的位置，15 字內）和 size（大、中、小）。只回傳 JSON，用繁體中文。`;
+  const schema = { type: 'OBJECT', properties: { shields: { type: 'ARRAY', items: { type: 'OBJECT', properties: { where: { type: 'STRING' }, size: { type: 'STRING' } }, required: ['where', 'size'] } } }, required: ['shields'] };
+  return gemini_([{ inline_data: { mime_type: 'image/jpeg', data: imageB64 } }, { text: prompt }], schema, deadline).shields || [];
+}
+// 這張之前的照片（同一株，新到舊）各自看到幾片、主人有沒有改過
+function shieldPrior_(photos, ph) {
+  return photos.filter(x => x.plantId === ph.plantId && x.id !== ph.id && x.analysis && (x.takenAt < ph.takenAt || (x.takenAt === ph.takenAt && x.createdAt < ph.createdAt)))
+    .sort((a, b) => a.takenAt < b.takenAt ? 1 : a.takenAt > b.takenAt ? -1 : a.createdAt < b.createdAt ? 1 : -1)
+    .map(x => { try { const a = JSON.parse(x.analysis); return a.notPlant ? null : { seen: a.shieldSeen, manual: a.manual && a.manual.shieldCount }; } catch (e) { return null; } }).filter(Boolean);
+}
+// 最近 5 張（含這張）至少有 2 張看到的片數；主人改過的數字優先，多出來要 2 張、少掉要連續 5 張都看到才改
+function shieldFinal_(n, prior) {
+  const m = prior.findIndex(x => x.manual >= 0), base = m >= 0 ? prior[m].manual : -1;
+  const seen = [n].concat((m >= 0 ? prior.slice(0, m) : prior).filter(x => x.seen >= 0).map(x => x.seen)).slice(0, 5);
+  let v = seen.length > 1 ? seen.slice().sort((a, b) => b - a)[1] : m >= 0 ? base : n;
+  if (v < base && (seen.length < 5 || seen.some(x => x >= base))) v = base;
+  return v || (base === 0 ? 0 : -1);
+}
+// 手動：在編輯器執行，把 12/7 以後的舊照片重新數營養葉（其他分析不動；中斷再執行會接著做）
+function recountShields() {
+  const end = Date.now() + 300000;
+  const list = readAll_(SH_PHOTO, PHOTO_COLS).filter(x => x.takenAt >= '2026-12-07' && x.status === 'ok' && x.analysis)
+    .sort((a, b) => a.takenAt < b.takenAt ? -1 : a.takenAt > b.takenAt ? 1 : a.createdAt < b.createdAt ? -1 : 1);
+  for (const x of list) {
+    const a0 = JSON.parse(x.analysis);
+    if (a0.notPlant || a0.shieldSeen >= 0) continue;
+    if (Date.now() > end) { Logger.log('時間到，請再執行一次'); return; }
+    const n = countShields_(imageB64_(x.imageId), end + 30000).length;
+    withLock_(() => {   // 重新讀一次再寫，避免蓋掉同時間的修改
+      const now = readAll_(SH_PHOTO, PHOTO_COLS), ph = now.find(y => y.id === x.id);
+      if (!ph || !ph.analysis) return;
+      const a = JSON.parse(ph.analysis), old = a.shieldCount;
+      a.shieldSeen = n; a.shieldCount = shieldFinal_(n, shieldPrior_(now, ph));
+      if (a.shieldCount > 0) a.summary = String(a.summary || '').replace(/營養葉( ?)\d+( ?)片/g, `營養葉$1${a.shieldCount}$2片`);
+      ph.analysis = JSON.stringify(a);
+      upsert_(SH_PHOTO, PHOTO_COLS, ph);
+      Logger.log(`${ph.takenAt} ${ph.plantId} ${ph.kind}：看到 ${n}，${old} → ${a.shieldCount}`);
+    });
+  }
+  Logger.log('全部數完');
 }
 
 // 手動：在編輯器執行，依拍攝日期由舊到新把所有照片重新分析（改了提示詞或日期之後用；每張耗 1 次額度）
