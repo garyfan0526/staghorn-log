@@ -520,6 +520,49 @@ function openLapse(p, kind = '整株') {
   $('#lxV').onclick = () => file ? save() : recBtn();
 }
 
+// 照片兩指放大、拖曳、點兩下放大／還原；有對照照片時兩張同步，靠近中間線拖曳＝移動比對線
+function bindZoom(c) {
+  const im = [...c.querySelectorAll('img')], top = c.querySelector('.r'), ln = c.querySelector('.ln'), kn = c.querySelector('.kn');
+  const pts = new Map(); let s = 1, x = 0, y = 0, pc = .5, g = null, tap = null, last = null;
+  const paint = () => {
+    const w = c.clientWidth, h = c.clientHeight;
+    s = Math.min(8, Math.max(1, s)); x = Math.min(0, Math.max(w - w * s, x)); y = Math.min(0, Math.max(h - h * s, y));
+    im.forEach(i => i.style.transform = `translate(${x}px,${y}px) scale(${s})`);
+    if (top) { top.style.clipPath = `inset(0 0 0 ${Math.min(100, Math.max(0, (pc * w - x) / s / w * 100))}%)`; ln.style.left = kn.style.left = pc * 100 + '%'; }
+  };
+  const at = e => { const r = c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const slide = v => { pc = Math.min(1, Math.max(0, v.x / c.clientWidth)); };
+  const start = () => { const [a, b] = [...pts.values()];
+    if (b) g = { m: 'pinch', s, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, ux: ((a.x + b.x) / 2 - x) / s, uy: ((a.y + b.y) / 2 - y) / s };
+    else if (a) g = top && (s === 1 || Math.abs(a.x - pc * c.clientWidth) < 26) ? { m: 'slide' } : { m: 'pan', x: x - a.x, y: y - a.y };
+    else g = null; };
+  c.onpointerdown = e => {
+    if (e.target.closest('button') || pts.size > 1) return;
+    c.setPointerCapture(e.pointerId); pts.set(e.pointerId, at(e)); start();
+    tap = pts.size === 1 ? { ...at(e), t: Date.now(), pc } : null;
+    if (g.m === 'pinch' && last) last = null;
+  };
+  c.onpointermove = e => {
+    if (!pts.has(e.pointerId)) return;
+    const v = at(e); pts.set(e.pointerId, v);
+    if (tap && Math.hypot(v.x - tap.x, v.y - tap.y) > 8) tap = null;
+    if (tap) return;   // 還可能是輕點，先不動
+    if (g.m === 'pinch') { const [a, b] = [...pts.values()]; s = Math.min(8, Math.max(1, g.s * Math.hypot(a.x - b.x, a.y - b.y) / g.d)); x = (a.x + b.x) / 2 - g.ux * s; y = (a.y + b.y) / 2 - g.uy * s; }
+    else if (g.m === 'slide') slide(v);
+    else { x = g.x + v.x; y = g.y + v.y; }
+    paint();
+  };
+  c.onpointerup = c.onpointercancel = e => {
+    if (!pts.delete(e.pointerId)) return;
+    const t = e.type === 'pointerup' && tap && Date.now() - tap.t < 300 ? tap : null; tap = null;
+    if (t && last && t.t - last.t < 350 && Math.hypot(t.x - last.x, t.y - last.y) < 30) {
+      if (s > 1) { s = 1; x = y = 0; } else { s = 3; x = t.x - t.x * 3; y = t.y - t.y * 3; }
+      pc = last.pc; last = null; paint();
+    } else if (t) { last = t; if (top && s === 1) { slide(t); paint(); } }
+    start();
+  };
+}
+
 /* ③ 分析結果 */
 function renderPhoto(p) {
   const ph = S.photos.find(x => x.id === S.photoId);
@@ -548,11 +591,8 @@ function renderPhoto(p) {
     ${cmp}${body}
     <div class="acts"><button class="btn ghost" id="cd">改日期</button><button class="btn ghost" id="ck">改種類</button>${S.plants.length > 1 ? `<button class="btn ghost" id="cpm">改植物</button>` : ''}${photosOf(ph.plantId, ph.kind).some(x => x.id !== ph.id) && !notPlant(ph) ? `<button class="btn ghost" id="cra">重新對位</button>` : ''}${Api.remote() ? `<button class="btn ghost" id="re">重新分析</button>` : ''}<button class="btn red" id="del">刪除</button></div>${SIG}</div>`;
   $('#back').onclick = () => go('timeline');
-  const c = $('#cmp');
-  if (c) {
-    const set = x => { const r = c.getBoundingClientRect(), pc = Math.max(0, Math.min(100, (x - r.left) / r.width * 100)); c.querySelector('.r').style.clipPath = `inset(0 0 0 ${pc}%)`; c.querySelector('.ln').style.left = c.querySelector('.kn').style.left = pc + '%'; };
-    c.onpointerdown = e => { if (e.target.closest('button')) return; c.setPointerCapture(e.pointerId); set(e.clientX); c.onpointermove = ev => set(ev.clientX); };
-    c.onpointerup = c.onpointercancel = () => { c.onpointermove = null; };
+  bindZoom($('#view .cmp'));
+  if ($('#cmp')) {
     $('#cmpSel').onclick = () => pickPhoto(others, left.id, x => { S.cmpSel = { ph: ph.id, id: x.id }; render(); });
   }
   const reanalyze = async () => {
