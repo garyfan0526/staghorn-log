@@ -220,6 +220,13 @@ function render() {
 }
 
 /* ① 總覽（雜誌風） */
+// 未來 7 天低於「寒流警告」溫度的日子（在室內就不算）：總覽和照顧頁共用
+const wkDay = d => '週' + '日一二三四五六'[new Date(d).getDay()];
+function coldDays(p) {
+  const w = S.wx[wxKey(p)];
+  if (!w || p.location === '室內') return [];
+  return w.days.map((d, i) => ({ d, t: w.min[i] })).filter(x => x.d >= today() && x.t < (+p.coldWarn || 10));
+}
 // 一株的總覽資料（單株、上下排、左右滑共用）
 function homeParts(p) {
   const lb = latestAna(p.id), any = lb && lb.a;
@@ -241,6 +248,7 @@ function homeParts(p) {
   if (lastPh && (lastPh.status === 'queued' || lastPh.status === 'new')) ai = '最新照片排隊分析中';
   const num = v => v == null || v < 0 ? '—' : v;
   const a = { antlerCount: whole('antlerCount'), shieldCount: whole('shieldCount') };
+  const cd = coldDays(p)[0];   // 最近的低溫日，換掉氣溫那格
   return { lw, a,
     head: `<div class="hn"><div>${any ? `<span class="pw ${healthCls(any.health)}">${esc(any.health)}</span>` : ''}
       <div class="t1">${esc(p.name)}</div></div>${p.futureImg ? `<button class="fut" data-fut="${p.id}"><img src="${futSrc(p, 300)}" alt=""></button>` : ''}</div>
@@ -250,15 +258,18 @@ function homeParts(p) {
     chips: (temp = true) => `<div class="chips">
       <button data-go2="care" data-pid="${p.id}" class="${wi.due && wi.last ? 'hot' : ''}">澆水<b>${wi.since == null ? '—' : wi.since === 0 ? '今天' : wi.since + ' 天前'}</b></button>
       <button data-go2="care" data-pid="${p.id}" class="${fi.hot ? 'hot' : ''}">施肥<b>${fi.short}</b></button>
-      ${temp ? `<button data-go2="care" data-pid="${p.id}">氣溫<b>${w ? w.now + '°C' : '—'}</b></button>` : ''}
+      ${temp ? `<button data-go2="care" data-pid="${p.id}" class="${cd ? 'cold' : ''}">${cd ? `${wkDay(cd.d)}低溫 ${cd.t}°C<b>移至室內</b>` : `氣溫<b>${w ? w.now + '°C' : '—'}</b>`}</button>` : ''}
     </div>`,
     temp: w ? w.now + '°C' : '—' };
 }
 const selPlant = id => { if (S.settings.plantId === id) return; S.settings.plantId = id; saveSettings(); };
+// 沒有天氣、或超過 30 分鐘就重抓；抓不到新的就不重畫
+const freshWx = () => S.plants.forEach(x => { const k = wxKey(x), at = (S.wx[k] || {}).at || 0; if (Date.now() - at < 30 * 60e3) return;
+  loadWeather(x).then(() => S.wx[k] && S.wx[k].at !== at && S.screen === 'home' && render()); });
 function renderHome(p) {
   const lay = S.plants.length > 1, parts = {};   // 兩株以上：左右滑切換（2026-12-14 選定）
   S.plants.forEach(x => parts[x.id] = homeParts(x));
-  S.plants.forEach(x => { if (!S.wx[wxKey(x)]) loadWeather(x).then(() => S.wx[wxKey(x)] && S.screen === 'home' && render()); });
+  freshWx();
   const P = parts[p.id];
   if (lay) {
     // 上半部空白處拖動／縮放背景，下半部資訊區左右滑換株
@@ -682,11 +693,11 @@ function renderCare(p) {
   const w = S.wx[wxKey(p)], wi = waterInfo(p), fi = fertInfo(p);
   let wk = '', warn = '';
   if (w) {
-    const stop = +p.fertStopTemp || 15, cold = +p.coldWarn || 10;
+    const stop = +p.fertStopTemp || 15;
     wk = w.days.map((d, i) => `<div class="${w.min[i] < stop ? 'cold' : ''}">${'日一二三四五六'[new Date(d).getDay()]}<b>${w.max[i]}°</b>${w.min[i]}</div>`).join('');
-    const colds = w.days.map((d, i) => ({ d, t: w.min[i] })).filter(x => x.t < cold);
     const stops = w.days.map((d, i) => ({ d, t: w.min[i] })).filter(x => x.t < stop);
-    if (p.location !== '室內' && colds.length) warn = `▲ ${colds.map(x => '週' + '日一二三四五六'[new Date(x.d).getDay()]).join('、')}低溫 ${Math.min(...colds.map(x => x.t))}°C，移到室內或擋風`;
+    const colds = coldDays(p);
+    if (colds.length) warn = `▲ ${colds.map(x => wkDay(x.d)).join('、')}低溫 ${Math.min(...colds.map(x => x.t))}°C，移到室內或擋風`;
     else if (p.location !== '室內' && stops.length) warn = `▲ ${stops.map(x => '週' + '日一二三四五六'[new Date(x.d).getDay()]).join('、')}低溫 ${Math.min(...stops.map(x => x.t))}°C，暫停施肥、少澆水`;
   }
   const lgs = logsOf(p.id).slice(0, 12);
@@ -1612,7 +1623,7 @@ async function checkUpdate() {
     if (v > APP_V) location.reload();
   } catch (e) { /* 離線就算了 */ }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; checkUpdate(); if (S.screen === 'home') freshWx(); });
 checkUpdate();
 (async function init() {
   render();

@@ -62,6 +62,7 @@ html.standalone,html.standalone body{background:var(--bg)}
 .chips>*{flex:1;text-align:center;font-size:12px;color:rgba(255,255,255,.8);background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);border-radius:8px;padding:7px 6px;letter-spacing:.1em}
 .chips b{display:block;color:#fff;font-size:14px;letter-spacing:.02em}
 .chips .hot b{color:#ffd58a}
+.chips .cold{letter-spacing:0;white-space:nowrap;background:rgba(245,234,214,.95);border-color:transparent;color:var(--amber)}.chips .cold b{color:var(--amber)}
 
 /* analysis */
 .cmp{position:relative;aspect-ratio:3/4;max-height:58vh;width:100%;border-radius:8px;overflow:hidden;margin-bottom:10px;background:#222;touch-action:none;user-select:none}
