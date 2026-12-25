@@ -168,14 +168,14 @@ function waterInfo(p) {
   if (ws.length >= 3) { const g = []; for (let i = 0; i < Math.min(ws.length - 1, 5); i++) g.push(dayDiff(ws[i + 1], ws[i])); avg = g.reduce((s, x) => s + x, 0) / g.length; }
   let remind = +p.waterRemind || 3;
   if (p.waterAuto === '1' && avg) remind = Math.max(1, Math.round(avg));
-  const w = S.wx[wxKey(p)];
+  const w = wxOf(p);
   if (w && p.location !== '室內') { if (w.max[0] >= 32) remind = Math.max(1, remind - 1); else if (w.max[0] <= 16) remind += 1; }
   const last = ws[0], since = last ? dayDiff(last, today()) : null;
   return { last, since, remind, avg, due: since == null || since >= remind, left: since == null ? 0 : remind - since };
 }
 // 施肥：滿間隔天數、且未來 3 天最低溫都高於停肥溫度才提醒
 function fertInfo(p) {
-  const l = lastLog(p.id, '施肥'), w = S.wx[wxKey(p)];
+  const l = lastLog(p.id, '施肥'), w = wxOf(p);
   const next = l ? addDays(l.date, +p.fertInterval || 30) : today();
   const cold = w && p.location !== '室內' && w.min.slice(0, 3).some(t => t < (+p.fertStopTemp || 15));
   const left = dayDiff(today(), next);
@@ -187,10 +187,18 @@ function fertInfo(p) {
 
 /* ───────────────────────── 天氣（Open-Meteo，免金鑰） ───────────────────────── */
 const wxKey = p => `${(+p.lat || DEFAULT_LAT).toFixed(2)},${(+p.lon || DEFAULT_LON).toFixed(2)}`;
+// 抓了不到 30 分鐘、而且是今天抓的才算新（過了午夜就要重抓）
+const wxFresh = w => !!w && Date.now() - w.at < 30 * 60e3 && localISO(new Date(w.at)).slice(0, 10) === today();
+// 這株的天氣，過去的日子拿掉
+function wxOf(p) {
+  const w = S.wx[wxKey(p)]; if (!w) return w;
+  const n = w.days.filter(d => d < today()).length;
+  return n ? { ...w, days: w.days.slice(n), max: w.max.slice(n), min: w.min.slice(n) } : w;
+}
 async function loadWeather(p) {
   const k = wxKey(p);
   const cache = JSON.parse(localStorage.getItem(LS_WX) || '{}');
-  if (cache[k] && Date.now() - cache[k].at < 30 * 60e3) { S.wx[k] = cache[k]; return; }
+  if (wxFresh(cache[k])) { S.wx[k] = cache[k]; return; }
   try {
     const [lat, lon] = k.split(',');
     const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FTaipei&forecast_days=7`);
@@ -223,9 +231,9 @@ function render() {
 // 未來 7 天低於「寒流警告」溫度的日子（在室內就不算）：總覽和照顧頁共用
 const wkDay = d => '週' + '日一二三四五六'[new Date(d).getDay()];
 function coldDays(p) {
-  const w = S.wx[wxKey(p)];
+  const w = wxOf(p);
   if (!w || p.location === '室內') return [];
-  return w.days.map((d, i) => ({ d, t: w.min[i] })).filter(x => x.d >= today() && x.t < (+p.coldWarn || 10));
+  return w.days.map((d, i) => ({ d, t: w.min[i] })).filter(x => x.t < (+p.coldWarn || 10));
 }
 // 一株的總覽資料（單株、上下排、左右滑共用）
 function homeParts(p) {
@@ -240,7 +248,7 @@ function homeParts(p) {
   const budX = anas.find(clear);
   const bud = budX ? budOf(budX) : null;
   const days = p.startDate ? dayDiff(p.startDate, today()) : null;
-  const w = S.wx[wxKey(p)], wi = waterInfo(p), fi = fertInfo(p);
+  const w = wxOf(p), wi = waterInfo(p), fi = fertInfo(p);
   const lastPh = photosOf(p.id).find(x => !notPlant(x));
   // AI 摘要：最新一張整株＋最新一張近照（各一行）
   const lw = anas.find(x => x.ph.kind === '整株'), lc = anas.find(x => x.ph.kind === '芽點');
@@ -263,9 +271,10 @@ function homeParts(p) {
     temp: w ? w.now + '°C' : '—' };
 }
 const selPlant = id => { if (S.settings.plantId === id) return; S.settings.plantId = id; saveSettings(); };
-// 沒有天氣、或超過 30 分鐘就重抓；抓不到新的就不重畫
-const freshWx = () => S.plants.forEach(x => { const k = wxKey(x), at = (S.wx[k] || {}).at || 0; if (Date.now() - at < 30 * 60e3) return;
-  loadWeather(x).then(() => S.wx[k] && S.wx[k].at !== at && S.screen === 'home' && render()); });
+// 總覽、照顧頁：天氣舊了就重抓；抓不到新的就不重畫
+const wxScreen = () => S.screen === 'home' || S.screen === 'care';
+const freshWx = () => S.plants.forEach(x => { const k = wxKey(x), at = (S.wx[k] || {}).at || 0; if (wxFresh(S.wx[k])) return;
+  loadWeather(x).then(() => S.wx[k] && S.wx[k].at !== at && wxScreen() && render()); });
 function renderHome(p) {
   const lay = S.plants.length > 1, parts = {};   // 兩株以上：左右滑切換（2026-12-14 選定）
   S.plants.forEach(x => parts[x.id] = homeParts(x));
@@ -309,7 +318,7 @@ function renderHome(p) {
 
 // 晚上 6 點到早上 6 點總覽換夜景；App 開著跨過時間點也會換
 const isNight = () => { const h = new Date().getHours(); return h >= 18 || h < 6; };
-setInterval(() => { const el = $('.home'); if (el) el.classList.toggle('night', isNight()); }, 60e3);
+setInterval(() => { const el = $('.home'); if (el) el.classList.toggle('night', isNight()); if (!document.hidden && wxScreen()) freshWx(); }, 60e3);
 
 // 這株該澆水或該施肥了（總覽切換鈕的紅點用）
 const plantDue = x => { const w = waterInfo(x), f = fertInfo(x); return !!(w.due && w.last) || !!f.hot; };
@@ -690,7 +699,8 @@ const ICO = {
 };
 const icoSvg = (k, big) => `<svg viewBox="0 0 24 24" stroke="${ICO[k][0]}">${ICO[k][2]}</svg>`;
 function renderCare(p) {
-  const w = S.wx[wxKey(p)], wi = waterInfo(p), fi = fertInfo(p);
+  freshWx();
+  const w = wxOf(p), wi = waterInfo(p), fi = fertInfo(p);
   let wk = '', warn = '';
   if (w) {
     const stop = +p.fertStopTemp || 15;
@@ -1623,7 +1633,7 @@ async function checkUpdate() {
     if (v > APP_V) location.reload();
   } catch (e) { /* 離線就算了 */ }
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; checkUpdate(); if (S.screen === 'home') freshWx(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; checkUpdate(); if (wxScreen()) freshWx(); });
 checkUpdate();
 (async function init() {
   render();
